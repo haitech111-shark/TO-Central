@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { demo } from '../public/demo.mjs';
+import { collectionSets, exportRows, overviewColumns, placeSong, readPlan, saveCollection, setOverviewPosition } from '../public/planner.mjs';
+
+test('overview positions move a set and flow down each column before moving right', () => {
+  const plan = { ...demo, sets: Array.from({ length: 6 }, (_, index) => ({ id: String(index + 1) })) };
+  const changed = setOverviewPosition(plan, '6', 2);
+  assert.deepEqual(overviewColumns(changed.sets).map(column => column.map(set => set.id)), [
+    ['1', '6', '2'], ['3', '4', '5'],
+  ]);
+  assert.equal(plan.sets[5].id, '6');
+  assert.equal(setOverviewPosition(plan, '6', 7), plan);
+});
+
+test('moving an entry between sets preserves its identity and leaves the original plan intact', () => {
+  const [source, target] = demo.sets;
+  const entry = source.entries[0];
+  const moved = placeSong(demo, {
+    sourceSetId: source.id,
+    entryId: entry.id,
+    targetSetId: target.id,
+    beforeId: target.entries[0].id,
+  });
+  assert.equal(moved.sets[1].entries[0], entry);
+  assert.equal(moved.sets[0].entries.length, source.entries.length - 1);
+  assert.equal(source.entries[0], entry);
+  assert.equal(readPlan(moved), moved);
+});
+
+test('adding a repertoire song twice creates independent set entries', () => {
+  const [set] = demo.sets;
+  const add = { songId: '1', targetSetId: set.id };
+  const first = placeSong(demo, { ...add, newId: 'repeat-one' });
+  const second = placeSong(first, { ...add, newId: 'repeat-two' });
+  assert.deepEqual(second.sets[0].entries.slice(-2).map(entry => entry.id), ['repeat-one', 'repeat-two']);
+});
+
+test('sheet selection follows plan order and prefers the requested role before Default', () => {
+  const [first, second] = demo.sets;
+  const sheets = new Map([
+    [JSON.stringify([demo.id, '1', 'Guitar']), 'guitar'],
+    [JSON.stringify([demo.id, '1', 'Default']), 'unused default'],
+    [JSON.stringify([demo.id, '2', 'Default']), 'default'],
+    [JSON.stringify(['another-plan', '3', 'Guitar']), 'unrelated sheet'],
+  ]);
+  const selection = exportRows(demo, new Set([second.id, first.id]), 'Guitar', sheets);
+  assert.deepEqual(selection.map(set => set.title), [first.title, second.title]);
+  assert.deepEqual(selection[0].rows.map(row => row.source), ['Guitar', 'Default', null]);
+});
+
+test('import rejects broken entry references', () => {
+  const invalid = structuredClone(demo);
+  invalid.sets[0].entries[0].songId = 'unknown';
+  assert.throws(() => readPlan(invalid), /Invalid set entry/);
+});
+
+test('import accepts optional song comments and rejects invalid comment values', () => {
+  const plan = structuredClone(demo);
+  plan.songs[0].comment = 'Nach dem Refrain abbrechen';
+  assert.equal(readPlan(plan).songs[0].comment, 'Nach dem Refrain abbrechen');
+  assert.equal(readPlan(plan).songs[1].comment, undefined);
+  plan.songs[0].comment = 42;
+  assert.throws(() => readPlan(plan), /Invalid song/);
+});
+
+test('collections share sets but maintain individual membership and order', () => {
+  const [first, second, third] = demo.sets;
+  const carnival = { id: 'carnival', title: 'Karnevalsparty', setIds: [first.id, second.id] };
+  const plan = saveCollection(demo, carnival);
+  const reordered = setOverviewPosition(plan, second.id, 1, carnival.id);
+  const edited = saveCollection(reordered, { ...carnival, setIds: [first.id, second.id, third.id] });
+  assert.deepEqual(collectionSets(edited, carnival.id), [second, first, third]);
+  assert.equal(edited.sets, demo.sets);
+  assert.equal(readPlan(edited), edited);
+  assert.throws(() => readPlan({ ...edited, collections: [{ ...carnival, setIds: ['missing'] }] }), /Invalid collection/);
+});

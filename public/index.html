@@ -3,46 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Setlisten · Törn On!</title>
-  <style>
-    :root {
-      color-scheme: dark;
-      font: 100%/1.5 system-ui, sans-serif;
-      background: #10191c;
-      color: #f0f7f5;
-    }
-
-    body {
-      margin: 0;
-      min-height: 100svh;
-      display: grid;
-      place-items: center;
-    }
-
-    main {
-      width: min(36rem, calc(100% - 3rem));
-      border-top: 3px solid #8ce2cb;
-      padding-block: 1.5rem;
-    }
-
-    .band {
-      margin: 0;
-      color: #8ce2cb;
-      font-weight: 700;
-    }
-
-    h1 {
-      margin: 0.25rem 0 0.5rem;
-      font-size: clamp(2.5rem, 9vw, 5rem);
-      line-height: 1.1;
-    }
-  </style>
+  <title>TO-Central · Törn On!</title>
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./vendor/pdf-lib.min.js"></script>
+  <script type="module" src="./app.mjs"></script>
 </head>
 <body>
-  <main>
-    <p class="band">Törn On!</p>
-    <h1>Setlisten</h1>
-    <p>Hier entsteht die Setlisten-App für Probe und Bühne.</p>
-  </main>
+  <aside class="sidebar">
+    <a class="brand" href="#planer">Törn On<span>!</span><small>TO-Central</small></a>
+    <nav aria-label="Bereiche" id="navigation"></nav>
+  </aside>
+  <main id="app"></main>
+  <dialog id="dialog"></dialog>
+  <p id="status" role="status" aria-live="polite"></p>
 </body>
 </html>

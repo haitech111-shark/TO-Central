@@ -1,0 +1,25 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function bandMember() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && exists(/databases/$(database)/documents/members/$(request.auth.uid))
+        && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.enabled == true;
+    }
+
+    match /plans/band {
+      function validPlan() {
+        return request.resource.data.keys().hasOnly(['revision', 'plan'])
+          && request.resource.data.plan is string
+          && request.resource.data.plan.size() <= 250000
+          && request.resource.data.revision is int;
+      }
+
+      allow get: if bandMember();
+      allow create: if bandMember() && validPlan() && request.resource.data.revision == 1;
+      allow update: if bandMember() && validPlan()
+        && request.resource.data.revision == resource.data.revision + 1;
+    }
+  }
+}

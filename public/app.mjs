@@ -1,0 +1,715 @@
+import { demo } from './demo.mjs';
+import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overviewColumns, collectionSets, saveCollection } from './planner.mjs';
+import { makeOverviewPdf } from './overview-pdf.mjs';
+
+const app = document.querySelector('#app');
+const dialog = document.querySelector('#dialog');
+const status = document.querySelector('#status');
+const storageKey = 'to-central-plan-v1';
+const hosted = !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+const emptySharedPlan = { version: 1, id: 'to-central-band', songs: [], sets: [] };
+const pages = { planer: 'Setlisten', leadsheets: 'Lead-Sheets', gigs: 'Gigs', booking: 'Booking', technik: 'Technik', promo: 'Promo', finanzen: 'Finanzen' };
+const vocalLabels = { singer: 'Sängerin', other: 'Keyboard / andere', review: 'Gesang prüfen' };
+const abbreviations = { Default: 'D', Guitar: 'G', Bass: 'B', Drums: 'Dr', Vocal: 'V', Keys: 'K' };
+const html = value => String(value).replace(/[&<>"']/g, char => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+})[char]);
+const id = () => crypto.randomUUID();
+
+let plan = demo;
+let previous;
+let query = '';
+let sortDirection = 1;
+const collator = new Intl.Collator('de', { sensitivity: 'base', numeric: true });
+const collapsedSets = new Set();
+let boardOrder = [];
+let selectedCollectionId = '';
+let preview = false;
+let dragged;
+let statusTimer;
+let cloud;
+let user;
+let stopWatching;
+let revision;
+let saving = false;
+let accessState = 'loading';
+const sheets = new Map();
+
+function message(text) {
+  status.textContent = text;
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => { status.textContent = ''; }, 6000);
+}
+
+try {
+  const saved = hosted ? null : localStorage.getItem(storageKey);
+  if (saved) plan = readPlan(JSON.parse(saved));
+} catch {
+  message('Der gespeicherte Plan konnte nicht geladen werden.');
+}
+
+async function change(next, { undo = false } = {}) {
+  if (next === plan) return true;
+  if (hosted) {
+    if (accessState !== 'ready' || saving) {
+      message('Der Bandplan ist gerade nicht zum Speichern bereit.');
+      return false;
+    }
+    saving = true;
+    try {
+      if (await cloud.save(next, revision)) return true;
+      message('Der Bandplan wurde inzwischen geändert. Bitte versuche es mit dem aktuellen Stand erneut.');
+    } catch {
+      message('Die Änderung konnte nicht gespeichert werden. Prüfe Verbindung, Freigabe und Plangröße.');
+    } finally {
+      saving = false;
+    }
+    return false;
+  }
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(next));
+  } catch {
+    message('Der Plan konnte auf diesem Gerät nicht gespeichert werden.');
+    return false;
+  }
+  previous = undo ? undefined : plan;
+  plan = next;
+  render();
+  return true;
+}
+
+function renderAccess() {
+  const descriptions = {
+    loading: 'Der Zugang zum Bandplan wird geprüft.',
+    signedOut: 'Melde dich mit deinem Google-Konto an.',
+    denied: 'Dieses Google-Konto ist noch nicht für die Band freigeschaltet.',
+    error: 'Der Bandplan konnte gerade nicht geladen werden.',
+  };
+  app.innerHTML = `<header><div><h1>Setlisten</h1><p class="subtle">${descriptions[accessState]}</p>
+    ${accessState === 'denied' && user ? `<p class="subtle">Nutzer-ID für die Freigabe: <code>${html(user.uid)}</code></p>` : ''}
+    </div><div class="actions">
+    ${user ? button('Abmelden', 'logout') : cloud && accessState === 'signedOut' ? button('Mit Google anmelden', 'login', 'class="primary"') : ''}
+    </div></header>`;
+}
+
+async function startHostedPlan() {
+  try {
+    const { connectPlan } = await import('./firebase-plan.mjs');
+    cloud = await connectPlan();
+    cloud.observeUser(account => {
+      stopWatching?.();
+      if (dialog.open) dialog.close();
+      user = account;
+      plan = emptySharedPlan;
+      revision = undefined;
+      previous = undefined;
+      selectedCollectionId = '';
+      boardOrder = [];
+      collapsedSets.clear();
+      query = '';
+      preview = false;
+      accessState = account ? 'loading' : 'signedOut';
+      render();
+      if (!account) return;
+      stopWatching = cloud.watch((next, nextRevision) => {
+        if (user !== account || revision === nextRevision) return;
+        if (dialog.open && !saving) dialog.close();
+        plan = next ?? emptySharedPlan;
+        revision = nextRevision;
+        accessState = 'ready';
+        render();
+      }, error => {
+        if (user !== account) return;
+        if (dialog.open) dialog.close();
+        plan = emptySharedPlan;
+        accessState = error.code === 'permission-denied' ? 'denied' : 'error';
+        render();
+      });
+    });
+  } catch {
+    accessState = 'error';
+    render();
+  }
+}
+
+function download(bytes, type, filename) {
+  const url = URL.createObjectURL(new Blob([bytes], { type }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+function songName(song) {
+  const title = `<span class="song-name ${song.vocal}" title="${vocalLabels[song.vocal]}">${html(song.title)}${song.vocal === 'review' ? ' · prüfen' : ''}</span>`;
+  return song.comment?.trim()
+    ? `<span class="song-text">${title}<span class="song-comment">${html(song.comment)}</span></span>`
+    : title;
+}
+
+function button(label, action, attrs = '') {
+  return `<button type="button" data-action="${action}" ${attrs}>${label}</button>`;
+}
+
+function renderRepertoire() {
+  const list = app.querySelector('.repertoire');
+  if (!list) return;
+  const needle = query.trim().toLocaleLowerCase('de');
+  list.innerHTML = plan.songs.filter(song => song.title.toLocaleLowerCase('de').includes(needle))
+    .sort((left, right) => sortDirection * collator.compare(left.title, right.title))
+    .map(song => `<div class="song" draggable="true" data-song="${html(song.id)}">
+      <span aria-hidden="true">⋮⋮</span>${songName(song)}
+      <span class="actions">
+        ${button('…', 'song', `class="mini" aria-label="Optionen für Song: ${html(song.title)}"`)}
+      </span></div>`).join('') || '<p class="subtle">Keine passenden Songs.</p>';
+}
+
+function activeCollection() {
+  return plan.collections?.find(collection => collection.id === selectedCollectionId);
+}
+
+function activeSets() {
+  return collectionSets(plan, selectedCollectionId);
+}
+
+function setsOnBoard() {
+  const sets = new Map(activeSets().map(set => [set.id, set]));
+  const order = [...new Set([...boardOrder, ...sets.keys()])];
+  return order.filter(id => sets.has(id)).map(id => sets.get(id));
+}
+
+function moveSetOnBoard(source, target, after = false) {
+  if (source === target) return;
+  const ordered = setsOnBoard().map(set => set.id).filter(id => id !== source);
+  const index = ordered.indexOf(target);
+  if (index < 0) return;
+  ordered.splice(index + Number(after), 0, source);
+  boardOrder = ordered;
+  render();
+}
+
+function render() {
+  if (hosted && accessState !== 'ready') {
+    document.querySelector('#navigation').replaceChildren();
+    renderAccess();
+    return;
+  }
+  const route = location.hash.slice(1);
+  const page = Object.hasOwn(pages, route) ? route : 'planer';
+  document.querySelector('#navigation').innerHTML = Object.entries(pages).map(([key, title]) =>
+    `<a href="#${key}" ${key === page ? 'aria-current="page"' : ''}>${title}</a>`).join('')
+    + (hosted ? button('Abmelden', 'logout') : '');
+  if (hosted && page === 'leadsheets') {
+    app.innerHTML = '<header><div><h1>Lead-Sheets</h1><p class="subtle">Die PDF-Verwaltung ist derzeit im lokalen Planer verfügbar.</p></div></header>';
+    return;
+  }
+  if (page === 'leadsheets') {
+    app.innerHTML = `<header><div><h1>Lead-Sheets</h1><p class="subtle">PDFs nach Song und Besetzung verwalten</p></div>
+      ${button('Sammel-PDF erstellen', 'export', 'class="primary"')}</header>
+      <section class="panel lead-library"><h2>Repertoire</h2>
+        <input type="search" aria-label="Songs suchen" placeholder="Songs suchen" value="${html(query)}">
+        <div class="repertoire"></div></section>`;
+    renderLeadRepertoire();
+    return;
+  }
+  if (page !== 'planer') {
+    app.innerHTML = `<header><div><h1>${pages[page]}</h1><p class="subtle">Dieser Bereich ist in Planung.</p></div></header>`;
+    return;
+  }
+
+  const songs = new Map(plan.songs.map(song => [song.id, song]));
+  const visibleSets = activeSets();
+  const collection = activeCollection();
+  const overviewPositions = new Map(visibleSets.map((set, index) => [set.id, index + 1]));
+  const renderSet = set => {
+    const setId = html(set.id);
+    const collapsed = collapsedSets.has(set.id);
+    const heading = `<div class="set-heading"${preview ? '' : ' data-drop'}>
+      <h3${preview ? '' : ' draggable="true" data-set-handle'}>${preview ? '' : '<span aria-hidden="true">⋮⋮ </span>'}${html(set.title)}</h3>
+      <span class="actions set-controls">
+        ${button(String(overviewPositions.get(set.id)), 'position', `class="mini" aria-label="Position in der Übersicht ändern: ${html(set.title)}"`)}
+        ${preview ? '' : `
+        ${button('…', 'set', `class="mini" aria-label="Set-Optionen: ${html(set.title)}"`)}
+        ${button(collapsed ? '+' : '−', 'collapse', `class="mini" aria-expanded="${!collapsed}" aria-label="Set ${collapsed ? 'ausklappen' : 'einklappen'}: ${html(set.title)}"`)}
+        `}
+      </span></div>`;
+    if (preview) {
+      return `<section class="set" data-set="${setId}">${heading}<ol>${set.entries.map(entry =>
+        `<li>${songName(songs.get(entry.songId))}</li>`).join('')}</ol></section>`;
+    }
+    const rows = set.entries.map((entry, index) => {
+      const song = songs.get(entry.songId);
+      return `<div class="song" draggable="true" data-song="${html(song.id)}" data-entry="${html(entry.id)}" data-drop>
+        <span class="position">${index + 1}</span>${songName(song)}
+        ${button('⋯', 'move', `class="mini" aria-label="Song verschieben oder entfernen: ${html(song.title)}"`)}</div>`;
+    }).join('');
+    return `<section class="set" data-set="${setId}">${heading}${collapsed
+      ? `<p class="drop-end" data-drop>${set.entries.length} Songs</p>`
+      : `${rows}<div class="drop-end" data-drop>Ans Ende ziehen</div>`}</section>`;
+  };
+  const setCards = preview
+    ? overviewColumns(visibleSets).map(column => `<div class="overview-column">${column.map(renderSet).join('')}</div>`).join('')
+    : setsOnBoard().map(renderSet).join('');
+
+  app.innerHTML = `<header><div><h1>${preview ? 'Setübersicht' : 'Setlisten planen'}</h1>
+    <p class="subtle">${plan.songs.length} Songs · ${visibleSets.length} Sets · ${hosted ? 'Gemeinsamer Bandplan' : 'Auf diesem Gerät gespeichert'}</p></div>
+    <div class="actions">
+      ${button(preview ? 'Zum Planer' : 'Vorschau', 'preview', 'class="primary"')}
+      ${preview ? button('Setübersicht als PDF', 'overview-pdf') : [
+        button('Import / Sicherung', 'import'),
+        hosted ? '' : button('Rückgängig', 'undo', previous ? '' : 'disabled'),
+      ].join('')}
+    </div></header>
+    <div class="actions collection-controls">
+      <label for="collection">Set-Sammlung</label>
+      <select id="collection"><option value="">Alle Sets</option>
+        ${(plan.collections ?? []).map(item => `<option value="${html(item.id)}" ${item === collection ? 'selected' : ''}>${html(item.title)}</option>`).join('')}
+      </select>
+      ${preview ? '' : button('Neue Sammlung', 'collection-new') + (collection ? button('Sammlung bearbeiten', 'collection-edit') : '')}
+    </div>
+    <div class="board">
+      ${preview ? '' : `<section class="panel"><div class="panel-heading"><h2>Repertoire</h2>${button('Neuer Song', 'song')}</div>
+        <input type="search" aria-label="Songs suchen" placeholder="Songs suchen" value="${html(query)}">
+        <div class="actions sort-buttons" aria-label="Alphabetisch sortieren">
+          ${button('A–Z', 'sort-asc', `aria-label="Alphabetisch aufsteigend" aria-pressed="${sortDirection === 1}"`)}
+          ${button('Z–A', 'sort-desc', `aria-label="Alphabetisch absteigend" aria-pressed="${sortDirection === -1}"`)}
+        </div>
+        <div class="repertoire"></div></section>`}
+      <section class="${preview ? 'preview' : ''}">
+        <div class="panel-heading"><h2>Sets</h2>${preview ? '' : button('Neues Set', 'set')}</div>
+        <div class="legend"><span class="singer">● Sängerin</span><span class="other">● Keyboard / andere</span><span class="review">● Gesang prüfen</span></div>
+        <div class="sets">${setCards || '<p>Lege ein Set an, um Songs einzuordnen.</p>'}</div>
+      </section>
+    </div>`;
+  renderRepertoire();
+}
+
+function renderLeadRepertoire() {
+  const list = app.querySelector('.repertoire');
+  const needle = query.trim().toLocaleLowerCase('de');
+  list.innerHTML = plan.songs.filter(song => song.title.toLocaleLowerCase('de').includes(needle))
+    .sort((left, right) => collator.compare(left.title, right.title))
+    .map(song => `<div class="song" data-song="${html(song.id)}"><span></span>${songName(song)}
+      ${button('PDF zuordnen', 'attach', `aria-label="PDF zuordnen: ${html(song.title)}"`)}</div>`).join('')
+    || '<p class="subtle">Keine passenden Songs.</p>';
+}
+
+function form(title, fields, onSubmit, submitLabel = 'Speichern') {
+  dialog.innerHTML = `<form><h2>${title}</h2><div class="fields">${fields}</div><div class="actions">
+    <button class="primary" type="submit">${submitLabel}</button><button type="button" data-close>Schließen</button>
+    </div><p role="alert"></p></form>`;
+  dialog.querySelector('[data-close]').onclick = () => dialog.close();
+  const element = dialog.querySelector('form');
+  element.onsubmit = async event => {
+    event.preventDefault();
+    const submit = event.submitter ?? element.querySelector('[type=submit]');
+    submit.disabled = true;
+    try {
+      if (await onSubmit(new FormData(element), event.submitter?.value) !== false) dialog.close();
+    } catch (error) {
+      element.querySelector('[role=alert]').textContent = error.message;
+    } finally {
+      submit.disabled = false;
+    }
+  };
+  if (!dialog.open) dialog.showModal();
+  return element;
+}
+
+function editSong(song) {
+  const sets = activeSets();
+  const canAdd = Boolean(song && sets.length);
+  const element = form(song ? 'Song bearbeiten' : 'Neuer Song', `
+    <fieldset><legend>Song bearbeiten</legend>
+    <label>Titel<input name="title" required maxlength="200" value="${html(song?.title ?? '')}"></label>
+    <label>Kommentar (optional)<textarea name="comment" rows="3" maxlength="300">${html(song?.comment ?? '')}</textarea></label>
+    <label>Gesang<select name="vocal">${Object.entries(vocalLabels).map(([value, label]) =>
+      `<option value="${value}" ${value === (song?.vocal ?? 'other') ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+    </fieldset>
+    ${song ? `<fieldset id="song-assignment"><legend>Set zuordnen</legend>
+      ${canAdd ? `<label>Set<select name="target">${sets.map(set =>
+        `<option value="${html(set.id)}">${html(set.title)}</option>`).join('')}</select></label>
+      <button type="submit" value="assign" formnovalidate>Zu Set hinzufügen</button>` : '<p>Lege zuerst ein Set an.</p>'}
+    </fieldset>` : ''}
+  `, async (values, action) => {
+    if (action === 'assign') {
+      if (await change(placeSong(plan, { songId: song.id, targetSetId: values.get('target'), newId: id() }))) {
+        message('Song zum Set hinzugefügt.');
+      }
+      return false;
+    }
+    const title = values.get('title').trim();
+    if (!title) throw new Error('Bitte gib einen Titel ein.');
+    const comment = values.get('comment').trim();
+    const updated = { id: song?.id ?? id(), title, vocal: values.get('vocal'), ...(comment ? { comment } : {}) };
+    if (!await change({ ...plan, songs: song ? plan.songs.map(item => item.id === song.id ? updated : item) : [...plan.songs, updated] })) return false;
+    if (song) {
+      element.querySelector('[role=alert]').textContent = 'Song gespeichert.';
+      return false;
+    }
+  });
+  if (song) {
+    const assignment = element.querySelector('#song-assignment');
+    const save = element.querySelector('.actions [type=submit]');
+    assignment.before(save);
+    element.querySelector('fieldset').append(save);
+  }
+}
+
+function editSet(set) {
+  const ordered = setsOnBoard();
+  const index = ordered.indexOf(set);
+  const element = form(set ? 'Set-Optionen' : 'Neues Set',
+    `<label>Name<input name="title" required maxlength="120" value="${html(set?.title ?? '')}"></label>
+      ${set ? `<div class="actions">
+        <button type="button" id="set-earlier" ${index <= 0 ? 'disabled' : ''}>Weiter nach vorne</button>
+        <button type="button" id="set-later" ${index >= ordered.length - 1 ? 'disabled' : ''}>Weiter nach hinten</button>
+      </div>` : ''}`, async values => {
+      const title = values.get('title').trim();
+      if (!title) throw new Error('Bitte gib einen Namen ein.');
+      if (set) {
+        return change({ ...plan, sets: plan.sets.map(item => item === set ? { ...set, title } : item) });
+      } else {
+        const newSet = { id: id(), title, entries: [] };
+        const next = { ...plan, sets: [...plan.sets, newSet] };
+        const collection = activeCollection();
+        return change(collection ? saveCollection(next, { ...collection, setIds: [...collection.setIds, newSet.id] }) : next);
+      }
+    });
+  if (set) {
+    element.querySelector('#set-earlier').onclick = () => {
+      moveSetOnBoard(set.id, ordered[index - 1].id);
+      dialog.close();
+    };
+    element.querySelector('#set-later').onclick = () => {
+      moveSetOnBoard(set.id, ordered[index + 1].id, true);
+      dialog.close();
+    };
+  }
+}
+
+function editOverviewPosition(set) {
+  const sets = activeSets();
+  const current = sets.indexOf(set) + 1;
+  form('Position in der Übersicht', `
+    <p>${html(set.title)}</p>
+    <label>Position<select name="position" aria-label="Position">${sets.map((_, index) =>
+      `<option value="${index + 1}" ${index + 1 === current ? 'selected' : ''}>${index + 1}</option>`).join('')}</select></label>
+  `, values => {
+    boardOrder = setsOnBoard().map(set => set.id);
+    return change(setOverviewPosition(plan, set.id, Number(values.get('position')), selectedCollectionId));
+  });
+}
+
+function editCollection(collection) {
+  const included = new Set(collection?.setIds ?? []);
+  form(collection ? 'Set-Sammlung bearbeiten' : 'Neue Set-Sammlung', `
+    <label>Name<input name="title" required maxlength="120" value="${html(collection?.title ?? '')}"></label>
+    <fieldset><legend>Bestehende Sets auswählen</legend>
+      <p class="subtle">Ausgewählte Sets bleiben mit allen Sammlungen verknüpft, in denen sie verwendet werden.</p>
+      ${plan.sets.map(set => `<label class="checkbox"><input type="checkbox" name="set" value="${html(set.id)}"
+        ${included.has(set.id) ? 'checked' : ''}>${html(set.title)}</label>`).join('') || '<p>Es sind noch keine Sets vorhanden.</p>'}
+    </fieldset>`, values => {
+    const title = values.get('title').trim();
+    if (!title) throw new Error('Bitte gib einen Namen ein.');
+    const nextId = collection?.id ?? id();
+    if (selectedCollectionId !== nextId) boardOrder = [];
+    selectedCollectionId = nextId;
+    return change(saveCollection(plan, { id: nextId, title, setIds: values.getAll('set') }));
+  });
+}
+
+function moveSong(songId, sourceSetId, entryId) {
+  const sets = activeSets();
+  if (!sets.length) return message('Lege zuerst ein Set an.');
+  const song = plan.songs.find(song => song.id === songId);
+  const element = form(entryId ? 'Song verschieben' : 'Song hinzufügen', `
+    <p>${html(song.title)}</p>
+    <label>Ziel-Set<select name="target">${sets.map(set =>
+      `<option value="${html(set.id)}" ${set.id === sourceSetId ? 'selected' : ''}>${html(set.title)}</option>`).join('')}</select></label>
+    <label>Position<select name="before"></select></label>
+    ${entryId ? '<button type="button" id="remove-entry">Aus Set entfernen</button>' : ''}
+  `, values => change(placeSong(plan, { songId, sourceSetId, entryId, targetSetId: values.get('target'), beforeId: values.get('before'), newId: id() })),
+  entryId ? 'Verschieben' : 'Hinzufügen');
+  const target = element.elements.target;
+  const updatePositions = () => {
+    const entries = plan.sets.find(set => set.id === target.value).entries;
+    element.elements.before.innerHTML = '<option value="">Ans Ende</option>' + entries.map((entry, index) =>
+      entry.id === entryId ? '' : `<option value="${html(entry.id)}">Vor ${index + 1}. ${html(plan.songs.find(song => song.id === entry.songId).title)}</option>`).join('');
+    if (target.value === sourceSetId) {
+      element.elements.before.value = entries[entries.findIndex(entry => entry.id === entryId) + 1]?.id ?? '';
+    }
+  };
+  target.onchange = updatePositions;
+  updatePositions();
+  if (entryId) element.querySelector('#remove-entry').onclick = async () => {
+    if (await change({ ...plan, sets: plan.sets.map(set => set.id === sourceSetId
+      ? { ...set, entries: set.entries.filter(entry => entry.id !== entryId) } : set) })) dialog.close();
+  };
+}
+
+function openImport() {
+  const element = form('Plan importieren oder sichern',
+    `<p>Eine Plan-Datei ersetzt den ${hosted ? 'gemeinsamen Bandplan' : 'aktuellen Plan auf diesem Gerät'}. Sichere ihn bei Bedarf vorher.</p>` +
+    '<label>Plan-Datei<input name="file" type="file" accept=".json,application/json" required></label>' +
+    '<button type="button" id="backup">Plan als JSON sichern</button>', async values => {
+      const current = plan;
+      let imported;
+      try {
+        imported = readPlan(JSON.parse(await values.get('file').text()));
+      } catch {
+        throw new Error('Diese Datei enthält keinen gültigen TO-Central-Plan.');
+      }
+      if (current !== plan) throw new Error('Der Plan wurde inzwischen geändert. Bitte versuche den Import erneut.');
+      if (!await change(imported)) return false;
+      message('Plan importiert.');
+    }, 'Plan importieren');
+  element.querySelector('#backup').onclick = () => download(JSON.stringify(plan, null, 2), 'application/json', 'to-central-plan.json');
+}
+
+let database;
+
+async function sheetTransaction(mode, operate) {
+  database ??= new Promise((resolve, reject) => {
+    const request = indexedDB.open('to-central-leadsheets', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('files');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  }).catch(error => {
+    database = undefined;
+    throw error;
+  });
+  const db = await database;
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('files', mode);
+    const result = operate(transaction.objectStore('files'));
+    transaction.oncomplete = () => resolve(result);
+    transaction.onabort = () => reject(transaction.error);
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
+function roleOptions() {
+  return sheetRoles.map(role => `<option>${role}</option>`).join('');
+}
+
+async function attachSheet(song) {
+  try {
+    await loadSheets();
+  } catch {
+    return message('Die lokalen Lead-Sheets konnten nicht geladen werden.');
+  }
+  const element = form('Lead-Sheets verwalten', `<p>${html(song.title)}</p>
+    <label>Besetzung<select name="role">${roleOptions()}</select></label>
+    <label>PDF-Datei<input name="file" type="file" accept=".pdf,application/pdf" required></label>
+    <p class="subtle" id="sheet-state"></p>
+    <button type="button" id="remove-sheet">Zuordnung entfernen</button>`, async values => {
+      const bytes = await values.get('file').arrayBuffer();
+      try {
+        if (!(await PDFLib.PDFDocument.load(bytes)).getPageCount()) throw new Error();
+      } catch {
+        throw new Error('Bitte wähle ein lesbares, unverschlüsseltes PDF.');
+      }
+      const key = JSON.stringify([plan.id, song.id, values.get('role')]);
+      try {
+        await sheetTransaction('readwrite', store => store.put(bytes, key));
+      } catch {
+        throw new Error('Das PDF konnte auf diesem Gerät nicht gespeichert werden.');
+      }
+      sheets.set(key, bytes);
+      message('Lead-Sheet gespeichert.');
+    });
+  const keyForRole = () => JSON.stringify([plan.id, song.id, element.elements.role.value]);
+  const remove = element.querySelector('#remove-sheet');
+  const update = () => {
+    const exists = sheets.has(keyForRole());
+    remove.disabled = !exists;
+    element.querySelector('#sheet-state').textContent = exists
+      ? 'Für diese Besetzung liegt ein lokales PDF vor. Beim Speichern wird es ersetzt.'
+      : 'Für diese Besetzung ist noch kein PDF zugeordnet.';
+  };
+  element.elements.role.onchange = update;
+  remove.onclick = async () => {
+    const key = keyForRole();
+    remove.disabled = true;
+    try {
+      await sheetTransaction('readwrite', store => store.delete(key));
+      sheets.delete(key);
+      message('Lead-Sheet-Zuordnung entfernt.');
+    } catch {
+      element.querySelector('[role=alert]').textContent = 'Die Zuordnung konnte nicht entfernt werden.';
+    }
+    update();
+  };
+  update();
+}
+
+async function loadSheets() {
+  const records = await sheetTransaction('readonly', store => ({
+    keys: store.getAllKeys(), values: store.getAll(),
+  }));
+  sheets.clear();
+  records.keys.result.forEach((key, index) => sheets.set(key, records.values.result[index]));
+}
+
+async function openExport() {
+  try {
+    await loadSheets();
+  } catch {
+    return message('Die lokalen Lead-Sheets konnten nicht geladen werden.');
+  }
+  const element = form('Lead-Sheets als PDF', `
+    <label>Besetzung<select name="role">${roleOptions()}</select></label>
+    <fieldset><legend>Sets auswählen</legend>
+      <button type="button" id="all-sets">Alle auswählen</button>
+      ${plan.sets.map(set => `<label class="checkbox"><input type="checkbox" name="set" value="${html(set.id)}">${html(set.title)}</label>`).join('')}
+    </fieldset><div id="sheet-summary"></div>`, async values => {
+      const selected = exportRows(plan, new Set(values.getAll('set')), values.get('role'), sheets);
+      const rows = selected.flatMap(set => set.rows);
+      const available = rows.filter(row => row.sheet);
+      if (!available.length) throw new Error('Für die Auswahl ist kein Lead-Sheet verfügbar.');
+      const missing = rows.length - available.length;
+      if (missing && !values.has('allow-missing')) throw new Error('Bestätige den Export ohne die fehlenden PDFs.');
+      const result = await PDFLib.PDFDocument.create();
+      for (const row of available) {
+        const source = await PDFLib.PDFDocument.load(row.sheet);
+        for (const page of await result.copyPages(source, source.getPageIndices())) result.addPage(page);
+      }
+      download(await result.save(), 'application/pdf', `Lead-Sheets-${values.get('role')}.pdf`);
+      message(`PDF mit ${result.getPageCount()} Seiten erstellt.`);
+    }, 'PDF herunterladen');
+  const summary = element.querySelector('#sheet-summary');
+  const updateSummary = () => {
+    const values = new FormData(element);
+    const selected = exportRows(plan, new Set(values.getAll('set')), values.get('role'), sheets);
+    const rows = selected.flatMap(set => set.rows);
+    summary.innerHTML = selected.map(set => `<details open><summary>${html(set.title)}</summary><ol>${set.rows.map(row =>
+      `<li>${html(row.title)} · ${row.source ? `<abbr title="${row.source}">${abbreviations[row.source]}</abbr> <span class="subtle">(${row.source})</span>` : '<span class="review">Lead-Sheet fehlt</span>'}</li>`).join('')}</ol></details>`).join('');
+    if (rows.some(row => !row.sheet)) summary.insertAdjacentHTML('beforeend',
+      '<label class="checkbox"><input type="checkbox" name="allow-missing" required> Ohne fehlende Lead-Sheets exportieren</label>');
+    element.querySelector('[type=submit]').disabled = !rows.some(row => row.sheet);
+  };
+  element.onchange = event => {
+    if (event.target.name !== 'allow-missing') updateSummary();
+  };
+  element.querySelector('#all-sets').onclick = () => {
+    for (const checkbox of element.querySelectorAll('[name=set]')) checkbox.checked = true;
+    updateSummary();
+  };
+  updateSummary();
+}
+
+document.addEventListener('click', event => {
+  const action = event.target.closest('[data-action]')?.dataset.action;
+  if (action !== 'login' && action !== 'logout') return;
+  const control = event.target.closest('[data-action]');
+  control.disabled = true;
+  const operation = action === 'login' ? cloud.signIn() : cloud.signOut();
+  operation.catch(() => message('Die Anmeldung konnte nicht geändert werden. Bitte versuche es erneut.'))
+    .finally(() => { control.disabled = false; });
+});
+
+app.addEventListener('click', event => {
+  const control = event.target.closest('[data-action]');
+  if (!control) return;
+  const row = control.closest('[data-song]');
+  const set = plan.sets.find(set => set.id === control.closest('[data-set]')?.dataset.set);
+  switch (control.dataset.action) {
+    case 'preview': preview = !preview; render(); app.querySelector('[data-action=preview]').focus(); break;
+    case 'undo': if (previous) change(previous, { undo: true }); break;
+    case 'overview-pdf':
+      control.disabled = true;
+      makeOverviewPdf(PDFLib, { ...plan, sets: activeSets() }, activeCollection()?.title)
+        .then(bytes => download(bytes, 'application/pdf', 'Setuebersicht.pdf'))
+        .catch(() => message('Die Setübersicht konnte nicht exportiert werden.'))
+        .finally(() => { control.disabled = false; });
+      break;
+    case 'import': openImport(); break;
+    case 'export': void openExport(); break;
+    case 'attach': void attachSheet(plan.songs.find(song => song.id === row?.dataset.song)); break;
+    case 'song': editSong(plan.songs.find(song => song.id === row?.dataset.song)); break;
+    case 'set': editSet(set); break;
+    case 'collection-new': editCollection(); break;
+    case 'collection-edit': editCollection(activeCollection()); break;
+    case 'position': editOverviewPosition(set); break;
+    case 'collapse':
+      if (collapsedSets.has(set.id)) collapsedSets.delete(set.id);
+      else collapsedSets.add(set.id);
+      render();
+      [...app.querySelectorAll('[data-set]')].find(card => card.dataset.set === set.id)?.querySelector('[data-action=collapse]').focus();
+      break;
+    case 'sort-asc':
+    case 'sort-desc':
+      sortDirection = control.dataset.action === 'sort-asc' ? 1 : -1;
+      renderRepertoire();
+      app.querySelector('[data-action=sort-asc]').setAttribute('aria-pressed', sortDirection === 1);
+      app.querySelector('[data-action=sort-desc]').setAttribute('aria-pressed', sortDirection === -1);
+      break;
+    case 'move': moveSong(row.dataset.song, set.id, row.dataset.entry); break;
+  }
+});
+
+app.addEventListener('input', event => {
+  if (event.target.type !== 'search') return;
+  query = event.target.value;
+  if (app.querySelector('.lead-library')) renderLeadRepertoire();
+  else renderRepertoire();
+});
+
+app.addEventListener('change', event => {
+  if (event.target.id !== 'collection') return;
+  selectedCollectionId = event.target.value;
+  boardOrder = [];
+  render();
+  app.querySelector('#collection').focus();
+});
+
+function clearDrop() {
+  app.querySelector('.drop-target')?.classList.remove('drop-target');
+}
+
+app.addEventListener('dragstart', event => {
+  const handle = event.target.closest('[data-set-handle]');
+  if (handle) {
+    dragged = { setId: handle.closest('[data-set]').dataset.set };
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', dragged.setId);
+    return;
+  }
+  const row = event.target.closest('[data-song]');
+  if (!row) return;
+  dragged = { songId: row.dataset.song, entryId: row.dataset.entry, sourceSetId: row.closest('[data-set]')?.dataset.set };
+  event.dataTransfer.effectAllowed = dragged.entryId ? 'move' : 'copy';
+  event.dataTransfer.setData('text/plain', dragged.songId);
+});
+app.addEventListener('dragover', event => {
+  const target = event.target.closest(dragged?.setId ? '[data-set]' : '[data-drop]');
+  if (!dragged || !target) return clearDrop();
+  event.preventDefault();
+  event.dataTransfer.dropEffect = dragged.entryId || dragged.setId ? 'move' : 'copy';
+  clearDrop();
+  target.classList.add('drop-target');
+});
+app.addEventListener('drop', event => {
+  const target = event.target.closest(dragged?.setId ? '[data-set]' : '[data-drop]');
+  if (!dragged || !target) return;
+  event.preventDefault();
+  const targetSetId = target.closest('[data-set]').dataset.set;
+  if (dragged.setId) {
+    const order = setsOnBoard().map(set => set.id);
+    moveSetOnBoard(dragged.setId, targetSetId, order.indexOf(dragged.setId) < order.indexOf(targetSetId));
+  } else {
+    const next = placeSong(plan, { ...dragged, targetSetId, beforeId: target.dataset.entry, newId: id() });
+    if (next !== plan) {
+      collapsedSets.delete(targetSetId);
+      change(next);
+    }
+  }
+  dragged = undefined;
+  clearDrop();
+});
+app.addEventListener('dragend', () => { dragged = undefined; clearDrop(); });
+window.addEventListener('hashchange', render);
+render();
+if (hosted) void startHostedPlan();

@@ -1,0 +1,62 @@
+# Infrastruktur
+
+Die öffentliche Startseite läuft bereits auf Firebase Hosting. Diese Anleitung dokumentiert die Einrichtung und den Weg vom GitHub-Repo bis zur veröffentlichten Seite. [Aktuelle Startseite](https://to-zentrale.web.app/)
+
+## Welches Hosting wähle ich?
+
+Wähle in der Firebase-Konsole **Hosting**. Der Menüpunkt **App Hosting** ist ein separates Angebot für Web-Apps mit serverseitigen Frameworks. TO-Central bleibt im kostenlosen **Spark-Tarif** innerhalb der Hosting-Kontingente. [Firebase Hosting](https://firebase.google.com/docs/hosting/quickstart) · [Firebase App Hosting](https://firebase.google.com/docs/app-hosting)
+
+**„Statisch“ beschreibt die Auslieferung der App.** Firebase liefert fertige Dateien wie HTML, CSS und JavaScript an den Browser. Dort kann die App später Songs sortieren, Setlisten bearbeiten und PDFs anzeigen. Gemeinsame Daten und die Anmeldung können wir über Firebase-Dienste ergänzen. Die Hosting-Adresse kann dabei dieselbe bleiben.
+
+## 1. Mit dem Bandkonto anfangen
+
+1. Öffne die [Firebase-Konsole](https://console.firebase.google.com/) mit dem Google-Konto der Band und erstelle ein Projekt, zum Beispiel mit dem Anzeigenamen **Törn On!**.
+2. Öffne im Projekt die **Projekteinstellungen** und kopiere die **Projekt-ID**. Das ist der technische Name, der auch im Standardlink `https://<projekt-id>.web.app` steckt. Wir brauchen die ID später in GitHub.
+3. Öffne im Projekt den Menüpunkt **Hosting**. Wenn der Assistent einen Schritt mit `firebase init` zeigt, kannst du dort pausieren. Die Hosting-Konfiguration liegt bereits als `firebase.json` im Repo und verweist auf den Ordner `public/`.
+
+Für das bestehende Projekt lautet die Projekt-ID `to-zentrale`. Die Startseite kannst du schon lokal ansehen, indem du `public/index.html` im Browser öffnest.
+
+## 2. GitHub die Veröffentlichung erlauben
+
+Die **Firebase-Konsole** und die **Google Cloud Console** zeigen dasselbe Projekt mit derselben Projekt-ID. In Firebase findest du Hosting und seine Webadresse. In Google Cloud verwaltest du das **Dienstkonto**, mit dem GitHub automatisch veröffentlichen darf. Ein Dienstkonto ist ein technischer Benutzer für den Workflow. Du wählst das vorhandene Projekt aus. [Firebase zum gemeinsamen Projekt](https://firebase.google.com/support/faq/index)
+
+### 2a. In Google Cloud das Dienstkonto anlegen
+
+1. Öffne [Google Cloud → Dienstkonten](https://console.cloud.google.com/iam-admin/serviceaccounts). Prüfe am Profilbild, dass du mit dem Bandkonto angemeldet bist. Wähle oben das Projekt mit der **Projekt-ID aus Abschnitt 1** aus.
+2. Klicke auf **Dienstkonto erstellen**. Gib als Namen `github-hosting-deploy` ein. Die automatisch vorgeschlagene Dienstkonto-ID kannst du übernehmen. Klicke auf **Erstellen und fortfahren**.
+3. Weise dem Dienstkonto im Abschnitt für den Projektzugriff zwei Rollen zu. Suche zuerst nach **Firebase Hosting Admin** (`roles/firebasehosting.admin`). Wähle **Weitere Rolle hinzufügen** und suche nach **API Keys Viewer** (`roles/serviceusage.apiKeysViewer`). Die erste Rolle erlaubt das Veröffentlichen, die zweite wird von der Firebase CLI benötigt. Schließe den Assistenten ab. Den optionalen Abschnitt, der weiteren Personen Zugriff auf das Dienstkonto gibt, kannst du überspringen. [Anleitung zum Dienstkonto](https://github.com/FirebaseExtended/action-hosting-deploy/blob/main/docs/service-account.md)
+
+### 2b. Den Schlüssel für GitHub erstellen
+
+Öffne in der Liste das neue Dienstkonto `github-hosting-deploy`. Gehe zu **Schlüssel → Schlüssel hinzufügen → Neuen Schlüssel erstellen**, wähle **JSON** und klicke auf **Erstellen**. Der Browser lädt eine Datei herunter. Lass sie außerhalb des Repos und öffne sie lokal mit einem Texteditor. GitHub braucht gleich den vollständigen Dateiinhalt einschließlich der geschweiften Klammern.
+
+### 2c. Projekt-ID und Schlüssel in GitHub hinterlegen
+
+Öffne im GitHub-Repo **TO-Central → Settings → Secrets and variables → Actions**. Dort gibt es zwei Reiter.
+
+| Reiter | Schaltfläche | Name | Wert |
+| --- | --- | --- | --- |
+| **Variables** | **New repository variable** | `FIREBASE_PROJECT_ID` | Die Projekt-ID aus Firebase, für das bestehende Projekt `to-zentrale`. |
+| **Secrets** | **New repository secret** | `FIREBASE_SERVICE_ACCOUNT` | Der vollständige Inhalt der heruntergeladenen JSON-Datei. |
+
+Die Variable sagt GitHub, **wohin** es deployen soll. Mit dem Secret meldet sich der Workflow **als Dienstkonto** an. Prüfe nach dem Speichern, ob beide Namen in ihrem jeweiligen Reiter stehen. Der Secret-Wert wird danach nicht wieder angezeigt. Entferne anschließend die heruntergeladene Schlüsseldatei. Damit ist Abschnitt 2 abgeschlossen.
+
+## 3. Eine Veröffentlichung prüfen
+
+Der Workflow heißt **Firebase Hosting**. Seine Definition liegt im Repo unter [`.github/workflows/firebase-hosting.yml`](.github/workflows/firebase-hosting.yml). GitHub liest diese Datei, sobald sie auf GitHub liegt. Im Reiter **Actions** ist daher kein zusätzlicher Workflow anzulegen. Projekt-ID und Secret aus Abschnitt 2 kannst du bereits vorher speichern.
+
+1. Bringe die gewünschten Änderungen per Push oder Pull Request auf den Branch `main` auf GitHub.
+2. Der Push auf `main` startet **Firebase Hosting** automatisch. Für einen späteren manuellen Lauf wähle **Actions → Firebase Hosting → Run workflow** und als Branch `main`.
+3. Öffne den Lauf im Reiter **Actions**. Wenn er erfolgreich ist, rufe die Hosting-Adresse aus der Firebase-Konsole auf. Dort sollte **Setlisten** stehen.
+
+Der Ordner `public/` enthält die Web-App und wird öffentlich ausgeliefert. Banddaten liegen in Firestore und persönliche Lead-Sheets kommen später in eine Ablage mit eigenen Zugriffsrechten.
+
+## Gemeinsamen Bandplan freigeben
+
+1. Registriere in den Firebase-Projekteinstellungen eine Web-App, falls noch keine vorhanden ist. Aktiviere unter **Authentication → Sign-in method** den Anbieter **Google**. Prüfe unter **Authentication → Settings → Authorized domains**, dass die Hosting-Domain zugelassen ist.
+2. Richte die Cloud-Firestore-Datenbank im Produktionsmodus am gewählten Standort ein. Prüfe den Standort vor dem Import von Banddaten. Beim Regeln-Deploy kann die Firebase CLI andernfalls automatisch eine fehlende Standarddatenbank anlegen. Sobald die Datenbank existiert, veröffentliche die Zugriffsregeln mit `firebase deploy --only firestore:rules --project to-zentrale`. Der bestehende GitHub-Workflow veröffentlicht die Web-Dateien.
+3. Sobald die Website den Anmeldebildschirm zeigt, meldet sich jedes Bandmitglied mit dem eigenen Google-Konto an. In **Authentication → Users** steht die jeweilige Nutzer-UID. Die App zeigt sie auch dem angemeldeten Mitglied an, solange die Freigabe fehlt.
+4. Lege als Projektadmin in **Firestore Database → Data** unter `members` ein Dokument mit der UID als Dokument-ID und dem Feld `enabled` vom Typ **boolean** mit dem Wert `true` an. Nach dem Neuladen erhält dieses Konto Lese- und Bearbeitungsrechte. Zum Entziehen der Freigabe setze `enabled` auf `false`.
+5. Prüfe den Zugriff mit einem nicht freigeschalteten und einem freigeschalteten Konto, bevor du die echte Setliste über **Import / Sicherung** als gemeinsamen Bandplan hochlädst. Ein Import ersetzt den gemeinsamen Plan.
+
+Änderungen werden mit einer Versionsprüfung gespeichert. Wenn sich der Plan inzwischen geändert hat, lädt die App den neueren Stand und die Änderung kann erneut ausgeführt werden. Der lokale Testmodus unter `localhost` arbeitet weiterhin mit dem Browser-Speicher. Die Lead-Sheet-Verwaltung bleibt dort verfügbar.
