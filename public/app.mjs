@@ -18,6 +18,7 @@ const id = () => crypto.randomUUID();
 
 let plan = demo;
 let previous;
+let undoRevision;
 let query = '';
 let sortDirection = 1;
 const collator = new Intl.Collator('de', { sensitivity: 'base', numeric: true });
@@ -58,13 +59,23 @@ async function change(next, { undo = false } = {}) {
       return false;
     }
     saving = true;
+    const account = user;
+    const currentPlan = plan;
+    const expectedRevision = revision;
     try {
-      if (await cloud.save(next, revision)) return true;
+      if (await cloud.save(next, expectedRevision)) {
+        if (user === account && accessState === 'ready' && revision <= expectedRevision + 1) {
+          previous = undo ? undefined : currentPlan;
+          undoRevision = undo ? undefined : expectedRevision + 1;
+        }
+        return true;
+      }
       message('Der Bandplan wurde inzwischen geändert. Bitte versuche es mit dem aktuellen Stand erneut.');
     } catch {
       message('Die Änderung konnte nicht gespeichert werden. Prüfe Verbindung, Freigabe und Plangröße.');
     } finally {
       saving = false;
+      if (user === account && accessState === 'ready') render();
     }
     return false;
   }
@@ -107,6 +118,7 @@ async function startHostedPlan() {
       plan = emptySharedPlan;
       revision = undefined;
       previous = undefined;
+      undoRevision = undefined;
       selectedCollectionId = '';
       boardOrder = [];
       collapsedSets.clear();
@@ -126,6 +138,10 @@ async function startHostedPlan() {
         if (dialog.open && !saving) dialog.close();
         plan = next ?? emptySharedPlan;
         revision = nextRevision;
+        if (undoRevision !== undefined && nextRevision > undoRevision) {
+          previous = undefined;
+          undoRevision = undefined;
+        }
         accessState = 'ready';
         render();
       }, error => {
@@ -273,7 +289,7 @@ function render() {
       ${button(preview ? 'Zum Planer' : 'Vorschau', 'preview', 'class="primary"')}
       ${preview ? button('Setübersicht als PDF', 'overview-pdf') : [
         button('Import / Sicherung', 'import'),
-        hosted ? '' : button('Rückgängig', 'undo', previous ? '' : 'disabled'),
+        button('Rückgängig', 'undo', previous && (!hosted || (!saving && undoRevision === revision)) ? '' : 'disabled'),
       ].join('')}
     </div></header>
     <div class="actions collection-controls">
@@ -683,7 +699,9 @@ app.addEventListener('click', event => {
       editMembership(control.closest('[data-member-email]').dataset.memberEmail, control.dataset.action === 'member-enable');
       break;
     case 'preview': preview = !preview; render(); app.querySelector('[data-action=preview]').focus(); break;
-    case 'undo': if (previous) change(previous, { undo: true }); break;
+    case 'undo':
+      if (previous && (!hosted || undoRevision === revision)) void change(previous, { undo: true });
+      break;
     case 'overview-pdf':
       control.disabled = true;
       makeOverviewPdf(PDFLib, { ...plan, sets: activeSets() }, activeCollection()?.title)
