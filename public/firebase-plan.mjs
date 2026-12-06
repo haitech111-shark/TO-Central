@@ -15,7 +15,6 @@ export async function connectPlan() {
   const app = initializeApp({
     ...config,
     appId: config.appId ?? '1:188456451809:web:a70a7b5acbab849fc5c1a0',
-    authDomain: location.hostname,
   });
   const auth = getAuth(app);
   const database = getFirestore(app);
