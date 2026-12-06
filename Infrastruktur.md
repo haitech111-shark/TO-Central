@@ -55,8 +55,25 @@ Der Ordner `public/` enthält die Web-App und wird öffentlich ausgeliefert. Ban
 
 1. Registriere in den Firebase-Projekteinstellungen eine Web-App, falls noch keine vorhanden ist. Aktiviere unter **Authentication → Sign-in method** den Anbieter **Google**. Prüfe unter **Authentication → Settings → Authorized domains**, dass die Hosting-Domain zugelassen ist.
 2. Richte die Cloud-Firestore-Datenbank im Produktionsmodus am gewählten Standort ein. Prüfe den Standort vor dem Import von Banddaten. Beim Regeln-Deploy kann die Firebase CLI andernfalls automatisch eine fehlende Standarddatenbank anlegen. Sobald die Datenbank existiert, veröffentliche die Zugriffsregeln mit `firebase deploy --only firestore:rules --project to-zentrale`. Der bestehende GitHub-Workflow veröffentlicht die Web-Dateien.
-3. Sobald die Website den Anmeldebildschirm zeigt, meldet sich jedes Bandmitglied mit dem eigenen Google-Konto an. In **Authentication → Users** steht die jeweilige Nutzer-UID. Die App zeigt sie auch dem angemeldeten Mitglied an, solange die Freigabe fehlt.
-4. Lege als Projektadmin in **Firestore Database → Data** unter `members` ein Dokument mit der UID als Dokument-ID und dem Feld `enabled` vom Typ **boolean** mit dem Wert `true` an. Nach dem Neuladen erhält dieses Konto Lese- und Bearbeitungsrechte. Zum Entziehen der Freigabe setze `enabled` auf `false`.
-5. Prüfe den Zugriff mit einem nicht freigeschalteten und einem freigeschalteten Konto, bevor du die echte Setliste über **Import / Sicherung** als gemeinsamen Bandplan hochlädst. Ein Import ersetzt den gemeinsamen Plan.
+
+### Weitere Bandmitglieder freischalten
+
+1. Öffne als App-Admin den [Online-Planer](https://to-zentrale.web.app/) und wähle **Mitglieder verwalten → Mitglied freischalten**.
+2. Gib die Google-Adresse ein, mit der sich das Bandmitglied anmelden soll, und klicke auf **Freischalten**.
+3. Das Mitglied öffnet den Online-Planer und wählt **Mit Google anmelden**. Das freigeschaltete Konto kann lesen und bearbeiten. Über **Sperren** lässt sich eine per E-Mail erteilte Freigabe zurücknehmen.
+
+### Bestehende UID-Freigaben und App-Admin
+
+Bereits eingerichtete UID-Freigaben bleiben gültig und werden weiterhin in Firebase verwaltet. Um die Mitgliederverwaltung für ein bereits freigeschaltetes Konto zu aktivieren, setzt ein Firebase-Projektinhaber in dessen Dokument unter `members` zusätzlich `admin` vom Typ **boolean** auf `true`. Die App verwaltet E-Mail-Freigaben. Adminrechte werden weiterhin in Firebase vergeben.
+
+Eine UID-Freigabe lässt sich bei Bedarf weiterhin so einrichten:
+
+1. Das Bandmitglied öffnet den [Online-Planer](https://to-zentrale.web.app/) und klickt auf **Mit Google anmelden**. Ohne Freigabe zeigt die App die verwendete Google-Adresse und einen Hinweis zur fehlenden Freigabe.
+2. Öffne mit dem Bandkonto in Firebase **Authentication → Nutzer**. Suche nach der E-Mail-Adresse des Bandmitglieds und kopiere aus derselben Zeile die **Nutzer-UID**.
+3. Öffne im selben Projekt **Firestore → Daten**. Klicke auf die vorhandene Sammlung `members` und dann auf **Dokument hinzufügen**.
+4. Trage die kopierte UID als **Dokument-ID** ein. Füge das Feld `enabled` hinzu, wähle den Typ **boolean** und setze den Wert auf **wahr** (`true`). Klicke auf **Speichern**. Gibt es für die UID bereits ein Dokument, bearbeite das vorhandene Feld `enabled`.
+5. Das Mitglied lädt den Online-Planer neu. Es kann nun den gemeinsamen Bandplan lesen und bearbeiten. Um die Freigabe später zu entziehen, stelle `enabled` beim Mitglied auf **falsch** (`false`).
+
+Prüfe den Zugriff mit einem freigeschalteten Konto, bevor du die echte Setliste über **Import / Sicherung** als gemeinsamen Bandplan hochlädst. Ein Import ersetzt den gemeinsamen Plan.
 
 Änderungen werden mit einer Versionsprüfung gespeichert. Wenn sich der Plan inzwischen geändert hat, lädt die App den neueren Stand und die Änderung kann erneut ausgeführt werden. Der lokale Testmodus unter `localhost` arbeitet weiterhin mit dem Browser-Speicher. Die Lead-Sheet-Verwaltung bleibt dort verfügbar.

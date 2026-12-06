@@ -3,7 +3,7 @@ import {
   getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut,
 } from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js';
 import {
-  doc, getFirestore, onSnapshot, runTransaction,
+  collection, doc, getDocFromServer, getDocsFromServer, getFirestore, onSnapshot, runTransaction, setDoc,
 } from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js';
 import { readPlan } from './planner.mjs';
 
@@ -24,6 +24,15 @@ export async function connectPlan() {
     observeUser: callback => onAuthStateChanged(auth, callback),
     signIn: () => signInWithPopup(auth, new GoogleAuthProvider()),
     signOut: () => signOut(auth),
+    async canManageMembers(uid) {
+      const state = (await getDocFromServer(doc(database, 'members', uid))).data();
+      return state?.enabled === true && state.admin === true;
+    },
+    async listMembers() {
+      const snapshot = await getDocsFromServer(collection(database, 'memberEmails'));
+      return snapshot.docs.map(record => ({ email: record.id, enabled: record.data().enabled }));
+    },
+    setMemberAccess: (email, enabled) => setDoc(doc(database, 'memberEmails', email), { enabled }),
     watch: (callback, error) => onSnapshot(reference, { includeMetadataChanges: true }, snapshot => {
       if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
       if (!snapshot.exists()) {

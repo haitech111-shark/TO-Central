@@ -33,6 +33,8 @@ let stopWatching;
 let revision;
 let saving = false;
 let accessState = 'loading';
+let memberAdmin = false;
+let memberList;
 const sheets = new Map();
 
 function message(text) {
@@ -82,11 +84,11 @@ function renderAccess() {
   const descriptions = {
     loading: 'Der Zugang zum Bandplan wird geprüft.',
     signedOut: 'Melde dich mit deinem Google-Konto an.',
-    denied: 'Dieses Google-Konto ist noch nicht für die Band freigeschaltet.',
+    denied: 'Für dieses Konto ist noch keine Freigabe hinterlegt. Bitte melde dich mit der Google-Adresse an, die du der Band gegeben hast.',
     error: 'Der Bandplan konnte gerade nicht geladen werden.',
   };
   app.innerHTML = `<header><div><h1>Setlisten</h1><p class="subtle">${descriptions[accessState]}</p>
-    ${accessState === 'denied' && user ? `<p class="subtle">Nutzer-ID für die Freigabe: <code>${html(user.uid)}</code></p>` : ''}
+    ${accessState === 'denied' && user?.email ? `<p class="subtle">Angemeldet als ${html(user.email)}</p>` : ''}
     </div><div class="actions">
     ${user ? button('Abmelden', 'logout') : cloud && accessState === 'signedOut' ? button('Mit Google anmelden', 'login', 'class="primary"') : ''}
     </div></header>`;
@@ -100,6 +102,8 @@ async function startHostedPlan() {
       stopWatching?.();
       if (dialog.open) dialog.close();
       user = account;
+      memberAdmin = false;
+      memberList = undefined;
       plan = emptySharedPlan;
       revision = undefined;
       previous = undefined;
@@ -111,6 +115,12 @@ async function startHostedPlan() {
       accessState = account ? 'loading' : 'signedOut';
       render();
       if (!account) return;
+      void cloud.canManageMembers(account.uid).then(allowed => {
+        if (user !== account) return;
+        memberAdmin = allowed;
+        if (allowed && location.hash === '#mitglieder') void refreshMembers();
+        else render();
+      }).catch(() => {});
       stopWatching = cloud.watch((next, nextRevision) => {
         if (user !== account || revision === nextRevision) return;
         if (dialog.open && !saving) dialog.close();
@@ -196,10 +206,15 @@ function render() {
     return;
   }
   const route = location.hash.slice(1);
-  const page = Object.hasOwn(pages, route) ? route : 'planer';
-  document.querySelector('#navigation').innerHTML = Object.entries(pages).map(([key, title]) =>
+  const visiblePages = memberAdmin ? { ...pages, mitglieder: 'Mitglieder verwalten' } : pages;
+  const page = Object.hasOwn(visiblePages, route) ? route : 'planer';
+  document.querySelector('#navigation').innerHTML = Object.entries(visiblePages).map(([key, title]) =>
     `<a href="#${key}" ${key === page ? 'aria-current="page"' : ''}>${title}</a>`).join('')
     + (hosted ? button('Abmelden', 'logout') : '');
+  if (page === 'mitglieder') {
+    renderMembers();
+    return;
+  }
   if (hosted && page === 'leadsheets') {
     app.innerHTML = '<header><div><h1>Lead-Sheets</h1><p class="subtle">Die PDF-Verwaltung ist derzeit im lokalen Planer verfügbar.</p></div></header>';
     return;
@@ -283,6 +298,51 @@ function render() {
       </section>
     </div>`;
   renderRepertoire();
+}
+
+function renderMembers() {
+  const rows = memberList?.map(({ email, enabled }) => `<div class="song" data-member-email="${html(email)}">
+    <span aria-hidden="true"></span><span class="song-name">${html(email)}
+      <small class="song-comment">${enabled ? 'Freigeschaltet' : 'Gesperrt'}</small></span>
+    ${button(enabled ? 'Sperren' : 'Freischalten', enabled ? 'member-disable' : 'member-enable',
+      `aria-label="${enabled ? 'Sperren' : 'Freischalten'}: ${html(email)}"`)}</div>`).join('');
+  app.innerHTML = `<header><div><h1>Mitglieder verwalten</h1>
+    <p class="subtle">Freigeschaltete Mitglieder melden sich mit ihrer Google-Adresse an und können den Bandplan bearbeiten.</p></div>
+    ${button('Mitglied freischalten', 'member-add', 'class="primary"')}</header>
+    <section class="panel lead-library" aria-label="Mitgliederfreigaben">${rows || (memberList
+      ? '<p>Noch keine Freigaben per E-Mail eingetragen.</p>'
+      : `<p>Freigaben noch nicht geladen.</p>${button('Liste laden', 'members-refresh')}`)}</section>`;
+}
+
+async function refreshMembers() {
+  const account = user;
+  try {
+    const records = await cloud.listMembers();
+    if (user !== account || !memberAdmin) return;
+    memberList = records.sort((left, right) => left.email.localeCompare(right.email));
+    if (location.hash === '#mitglieder') render();
+  } catch {
+    message('Die Freigabeliste konnte nicht geladen werden.');
+  }
+}
+
+function editMembership(email, enabled = true) {
+  const account = user;
+  form(enabled ? 'Mitglied freischalten' : 'Mitglied sperren', email
+    ? `<p>${html(email)}</p>`
+    : '<label>Google-Adresse<input name="email" type="email" maxlength="254" required></label>', async values => {
+    const address = email ?? values.get('email').trim().toLowerCase();
+    if (!/^[^@\s/]+@[^@\s/]+\.[^@\s/]+$/.test(address)) throw new Error('Bitte gib eine gültige Google-Adresse ein.');
+    if (user !== account || !memberAdmin) return false;
+    try {
+      await cloud.setMemberAccess(address, enabled);
+    } catch {
+      throw new Error('Die Freigabe konnte nicht geändert werden.');
+    }
+    if (user !== account) return false;
+    await refreshMembers();
+    message(enabled ? 'Mitglied freigeschaltet.' : 'Mitglied gesperrt.');
+  }, enabled ? 'Freischalten' : 'Sperren');
 }
 
 function renderLeadRepertoire() {
@@ -616,6 +676,12 @@ app.addEventListener('click', event => {
   const row = control.closest('[data-song]');
   const set = plan.sets.find(set => set.id === control.closest('[data-set]')?.dataset.set);
   switch (control.dataset.action) {
+    case 'members-refresh': void refreshMembers(); break;
+    case 'member-add': editMembership(); break;
+    case 'member-enable':
+    case 'member-disable':
+      editMembership(control.closest('[data-member-email]').dataset.memberEmail, control.dataset.action === 'member-enable');
+      break;
     case 'preview': preview = !preview; render(); app.querySelector('[data-action=preview]').focus(); break;
     case 'undo': if (previous) change(previous, { undo: true }); break;
     case 'overview-pdf':
@@ -710,6 +776,9 @@ app.addEventListener('drop', event => {
   clearDrop();
 });
 app.addEventListener('dragend', () => { dragged = undefined; clearDrop(); });
-window.addEventListener('hashchange', render);
+window.addEventListener('hashchange', () => {
+  render();
+  if (memberAdmin && location.hash === '#mitglieder') void refreshMembers();
+});
 render();
 if (hosted) void startHostedPlan();

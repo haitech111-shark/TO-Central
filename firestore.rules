@@ -1,11 +1,44 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function bandMember() {
+    function googleUser() {
       return request.auth != null
-        && request.auth.token.firebase.sign_in_provider == 'google.com'
-        && exists(/databases/$(database)/documents/members/$(request.auth.uid))
-        && get(/databases/$(database)/documents/members/$(request.auth.uid)).data.enabled == true;
+        && request.auth.token.firebase.sign_in_provider == 'google.com';
+    }
+
+    function enabled(path) {
+      return exists(path) && get(path).data.enabled == true;
+    }
+
+    function memberPath() {
+      return /databases/$(database)/documents/members/$(request.auth.uid);
+    }
+
+    function membershipAdmin() {
+      return googleUser() && enabled(memberPath())
+        && get(memberPath()).data.get('admin', false) == true;
+    }
+
+    function emailMember() {
+      let email = request.auth.token.email.lower();
+      return enabled(/databases/$(database)/documents/memberEmails/$(email));
+    }
+
+    function bandMember() {
+      return googleUser() && (enabled(memberPath())
+        || (request.auth.token.email_verified == true && request.auth.token.email is string && emailMember()));
+    }
+
+    match /members/{uid} {
+      allow get: if googleUser() && request.auth.uid == uid;
+    }
+
+    match /memberEmails/{email} {
+      allow read: if membershipAdmin();
+      allow create, update: if membershipAdmin() && email == email.lower()
+        && email.size() <= 254 && email.matches('[^@ /]+@[^@ /]+[.][^@ /]+')
+        && request.resource.data.keys().hasOnly(['enabled'])
+        && request.resource.data.enabled is bool;
     }
 
     match /plans/band {
