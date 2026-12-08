@@ -1,5 +1,16 @@
 export const sheetRoles = ['Default', 'Guitar', 'Bass', 'Drums', 'Vocal', 'Keys'];
 
+export function removeSet(plan, setId) {
+  if (!plan.sets.some(set => set.id === setId)) return plan;
+  const next = { ...plan, sets: plan.sets.filter(set => set.id !== setId) };
+  if (plan.collections) {
+    next.collections = plan.collections.map(collection => collection.setIds.includes(setId)
+      ? { ...collection, setIds: collection.setIds.filter(id => id !== setId) }
+      : collection);
+  }
+  return next;
+}
+
 export function prependSet(plan, set, collectionId) {
   const next = { ...plan, sets: [set, ...plan.sets] };
   if (!collectionId || !plan.collections) return next;

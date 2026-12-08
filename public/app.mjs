@@ -1,5 +1,5 @@
 import { demo } from './demo.mjs';
-import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overviewColumns, collectionSets, saveCollection, prependSet } from './planner.mjs';
+import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overviewColumns, collectionSets, saveCollection, prependSet, removeSet } from './planner.mjs';
 import { makeOverviewPdf } from './overview-pdf.mjs';
 
 const app = document.querySelector('#app');
@@ -441,6 +441,7 @@ function editSet(set) {
       ${set ? `<div class="actions">
         <button type="button" id="set-earlier" ${index <= 0 ? 'disabled' : ''}>Weiter nach vorne</button>
         <button type="button" id="set-later" ${index >= ordered.length - 1 ? 'disabled' : ''}>Weiter nach hinten</button>
+        <button type="button" id="set-delete" class="danger"><span aria-hidden="true">🗑</span> Set löschen</button>
       </div>` : ''}`, async values => {
       const title = values.get('title').trim();
       if (!title) throw new Error('Bitte gib einen Namen ein.');
@@ -463,6 +464,17 @@ function editSet(set) {
     element.querySelector('#set-later').onclick = () => {
       moveSetOnBoard(set.id, ordered[index + 1].id, true);
       dialog.close();
+    };
+    element.querySelector('#set-delete').onclick = () => {
+      const confirmation = form('Set löschen?', `
+        <p>Möchtest du <strong>${html(set.title)}</strong> löschen?</p>
+        <p>Das Set wird auch aus allen Sammlungen entfernt. Die Songs bleiben im Repertoire.</p>
+      `, () => change(removeSet(plan, set.id)), 'Set löschen');
+      const confirm = confirmation.querySelector('[type=submit]');
+      confirm.classList.replace('primary', 'danger');
+      const cancel = confirmation.querySelector('[data-close]');
+      cancel.textContent = 'Abbrechen';
+      cancel.focus();
     };
   }
 }

@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { demo } from '../public/demo.mjs';
-import { collectionSets, exportRows, overviewColumns, placeSong, prependSet, readPlan, saveCollection, setOverviewPosition } from '../public/planner.mjs';
+import { collectionSets, exportRows, overviewColumns, placeSong, prependSet, readPlan, removeSet, saveCollection, setOverviewPosition } from '../public/planner.mjs';
+
+test('deleting a set removes all collection references and preserves repertoire songs', () => {
+  const setId = demo.sets[0].id;
+  const plan = saveCollection(demo, { id: 'event', title: 'Event', setIds: [setId, demo.sets[1].id] });
+  const deleted = removeSet(plan, setId);
+  assert.deepEqual(deleted.sets, demo.sets.slice(1));
+  assert.deepEqual(collectionSets(deleted, 'event'), [demo.sets[1]]);
+  assert.equal(deleted.songs, demo.songs);
+  assert.equal(readPlan(deleted), deleted);
+});
 
 test('new sets appear first globally and in the active collection', () => {
   const plan = saveCollection(demo, { id: 'event', title: 'Event', setIds: [demo.sets[1].id] });
