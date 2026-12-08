@@ -16,6 +16,36 @@ body { margin: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); mi
 nav { display: grid; gap: .25rem; }
 nav a { color: #d5e5da; padding: .6rem .65rem; border-radius: .45rem; text-decoration: none; }
 nav a[aria-current] { background: #365646; color: #fff; font-weight: 700; }
+nav .logout-button {
+  justify-self: start;
+  color: #f5faf7;
+  background: #253e32;
+  border-color: #708879;
+}
+nav .logout-button:hover { background: #365646; color: #fff; }
+nav .logout-button span { margin-right: .25rem; }
+#planner-presence {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+  max-width: 94rem;
+  margin: 0 auto .65rem;
+}
+#planner-presence:empty { display: none; }
+.presence-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  border: 2px solid transparent;
+  padding: .2rem .55rem;
+  border-radius: .45rem;
+  background: #e4eee3;
+  color: #203a2b;
+  font-size: .9rem;
+}
+button.presence-chip { border-color: #bbcdbf; }
+.presence-chip.is-editor { border-color: #145a3e; font-weight: 700; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .nav-group, .collection-nav { display: grid; min-width: 0; gap: .15rem; }
 .collection-nav { margin: 0 0 .25rem .7rem; border-left: 1px solid #557467; padding-left: .3rem; }
 .collection-nav a { font-size: .875rem; padding-block: .4rem; overflow-wrap: anywhere; }
@@ -115,7 +145,7 @@ dialog input[type=file] { width: 100%; }
 }
 @media print {
   body { display: block; background: white; }
-  .sidebar, .actions, #status, .legend { display: none; }
+  .sidebar, .actions, #status, .legend, #planner-presence { display: none; }
   main { padding: 0; }
   .preview .sets { grid-template-columns: repeat(3, 1fr); }
   .singer { color: #ad2024; print-color-adjust: exact; }

@@ -38,6 +38,10 @@ let saving = false;
 let accessState = 'loading';
 let memberAdmin = false;
 let memberList;
+let presenceSession;
+let onlineMembers = [];
+let editorUid;
+const editActions = new Set(['song', 'set', 'collection-new', 'collection-edit', 'position', 'move', 'undo']);
 const sheets = new Map();
 
 function message(text) {
@@ -56,6 +60,7 @@ try {
 async function change(next, { undo = false } = {}) {
   if (next === plan) return true;
   if (hosted) {
+    if (!requireEditor()) return false;
     if (accessState !== 'ready' || saving) {
       message('Der Bandplan ist gerade nicht zum Speichern bereit.');
       return false;
@@ -65,7 +70,9 @@ async function change(next, { undo = false } = {}) {
     const currentPlan = plan;
     const expectedRevision = revision;
     try {
-      if (await cloud.save(next, expectedRevision)) {
+      const result = await cloud.save(next, expectedRevision);
+      if (result === 'editor') return requireEditor(true);
+      if (result) {
         if (user === account && accessState === 'ready' && revision <= expectedRevision + 1) {
           previous = undo ? undefined : currentPlan;
           undoRevision = undo ? undefined : expectedRevision + 1;
@@ -103,7 +110,7 @@ function renderAccess() {
   app.innerHTML = `<header><div><h1>Setlisten</h1><p class="subtle">${descriptions[accessState]}</p>
     ${accessState === 'denied' && user?.email ? `<p class="subtle">Angemeldet als ${html(user.email)}</p>` : ''}
     </div><div class="actions">
-    ${user ? button('Abmelden', 'logout') : cloud && accessState === 'signedOut' ? button('Mit Google anmelden', 'login', 'class="primary"') : ''}
+    ${user ? logoutButton() : cloud && accessState === 'signedOut' ? button('Mit Google anmelden', 'login', 'class="primary"') : ''}
     </div></header>`;
 }
 
@@ -113,6 +120,7 @@ async function startHostedPlan() {
     cloud = await connectPlan();
     cloud.observeUser(account => {
       stopWatching?.();
+      stopPresence();
       if (dialog.open) dialog.close();
       user = account;
       memberAdmin = false;
@@ -146,10 +154,21 @@ async function startHostedPlan() {
         }
         accessState = 'ready';
         render();
+        if (!presenceSession) {
+          presenceSession = cloud.startPresence(account, (members, editor) => {
+            if (user !== account) return;
+            onlineMembers = members;
+            editorUid = editor;
+            renderPresence();
+          }, () => {
+            if (user === account) message('Der Bearbeitungsstatus konnte nicht aktualisiert werden.');
+          });
+        }
       }, error => {
         if (user !== account) return;
         if (dialog.open) dialog.close();
         plan = emptySharedPlan;
+        stopPresence();
         accessState = error.code === 'permission-denied' ? 'denied' : 'error';
         render();
       });
@@ -158,6 +177,45 @@ async function startHostedPlan() {
     accessState = 'error';
     render();
   }
+}
+
+function stopPresence() {
+  presenceSession?.stop();
+  presenceSession = undefined;
+  onlineMembers = [];
+  editorUid = undefined;
+}
+
+function logoutButton() {
+  return button('<span aria-hidden="true">⇥</span> Abmelden', 'logout', 'class="logout-button"');
+}
+
+function renderPresence() {
+  const strip = app.querySelector('#planner-presence');
+  if (!strip) return;
+  const content = onlineMembers.map(member => {
+    const editing = member.uid === editorUid;
+    const label = `${html(member.alias)}${member.uid === user?.uid ? ' (ich)' : ''}`;
+    const classes = editing ? 'presence-chip is-editor' : 'presence-chip';
+    const description = editing ? ' title="Bearbeitet gerade"' : '';
+    return member.uid === user?.uid
+      ? button(label, 'claim-editor', `class="${classes}" aria-pressed="${editing}"${description}`)
+      : `<span class="${classes}"${description}>${label}${editing ? '<span class="sr-only"> (bearbeitet)</span>' : ''}</span>`;
+  }).join('');
+  if (strip.dataset.content !== content) {
+    strip.dataset.content = content;
+    strip.innerHTML = content;
+  }
+}
+
+function requireEditor(forceNotice = false) {
+  if (!hosted || (!forceNotice && user && editorUid === user.uid)) return true;
+  const notice = form('Bearbeitung nicht aktiv',
+    '<p>Du bist gerade nicht der Bearbeiter. Klicke über der Setlisten-Überschrift auf deinen Namen, um die Bearbeitung zu übernehmen.</p>',
+    () => true, 'OK');
+  notice.querySelector('[data-close]').remove();
+  notice.querySelector('[type=submit]').focus();
+  return false;
 }
 
 function download(bytes, type, filename) {
@@ -247,7 +305,7 @@ function render() {
         ${key === page && selectedCollectionId === collection.id ? 'aria-current="page"' : ''}>${html(collection.title)}</a>`).join('')}
       </div></div>`;
   }).join('')
-    + (hosted ? button('Abmelden', 'logout') : '');
+    + (hosted ? logoutButton() : '');
   if (page === 'mitglieder') {
     renderMembers();
     return;
@@ -304,7 +362,8 @@ function render() {
     ? overviewColumns(visibleSets).map(column => `<div class="overview-column">${column.map(renderSet).join('')}</div>`).join('')
     : setsOnBoard().map(renderSet).join('');
 
-  app.innerHTML = `<header><div><h1>${preview ? 'Setübersicht' : 'Setlisten planen'}</h1>
+  app.innerHTML = `${hosted ? '<div id="planner-presence" aria-label="Angemeldete Bandmitglieder"></div>' : ''}
+    <header><div><h1>${preview ? 'Setübersicht' : 'Setlisten planen'}</h1>
     <p class="subtle">${plan.songs.length} Songs · ${visibleSets.length} Sets · ${hosted ? 'Gemeinsamer Bandplan' : 'Auf diesem Gerät gespeichert'}</p></div>
     <div class="actions">
       ${button(preview ? 'Zum Planer' : 'Vorschau', 'preview', 'class="primary"')}
@@ -336,14 +395,16 @@ function render() {
       </section>
     </div>`;
   renderRepertoire();
+  renderPresence();
 }
 
 function renderMembers() {
-  const rows = memberList?.map(({ email, enabled }) => `<div class="song" data-member-email="${html(email)}">
-    <span aria-hidden="true"></span><span class="song-name">${html(email)}
-      <small class="song-comment">${enabled ? 'Freigeschaltet' : 'Gesperrt'}</small></span>
+  const rows = memberList?.map(({ email, enabled, alias }) => `<div class="song" data-member-email="${html(email)}">
+    <span aria-hidden="true"></span><span class="song-name">${html(alias || email)}
+      <small class="song-comment">${alias ? html(email) + ' · ' : ''}${enabled ? 'Freigeschaltet' : 'Gesperrt'}</small></span>
+    <div class="actions">${button('Alias bearbeiten', 'member-alias', `aria-label="Alias bearbeiten: ${html(email)}"`)}
     ${button(enabled ? 'Sperren' : 'Freischalten', enabled ? 'member-disable' : 'member-enable',
-      `aria-label="${enabled ? 'Sperren' : 'Freischalten'}: ${html(email)}"`)}</div>`).join('');
+      `aria-label="${enabled ? 'Sperren' : 'Freischalten'}: ${html(email)}"`)}</div></div>`).join('');
   app.innerHTML = `<header><div><h1>Mitglieder verwalten</h1>
     <p class="subtle">Freigeschaltete Mitglieder melden sich mit ihrer Google-Adresse an und können den Bandplan bearbeiten.</p></div>
     ${button('Mitglied freischalten', 'member-add', 'class="primary"')}</header>
@@ -364,23 +425,29 @@ async function refreshMembers() {
   }
 }
 
-function editMembership(email, enabled = true) {
+function editMembership(email, enabled = true, editAlias = false) {
   const account = user;
-  form(enabled ? 'Mitglied freischalten' : 'Mitglied sperren', email
-    ? `<p>${html(email)}</p>`
-    : '<label>Google-Adresse<input name="email" type="email" maxlength="254" required></label>', async values => {
+  const alias = memberList?.find(member => member.email === email)?.alias ?? '';
+  const addressField = email ? `<p>${html(email)}</p>`
+    : '<label>Google-Adresse<input name="email" type="email" maxlength="254" required></label>';
+  const aliasField = !email || editAlias
+    ? `<label>Alias (optional)<input name="alias" maxlength="60" value="${html(alias)}"></label>` : '';
+  form(editAlias ? 'Alias bearbeiten' : enabled ? 'Mitglied freischalten' : 'Mitglied sperren',
+    addressField + aliasField, async values => {
     const address = email ?? values.get('email').trim().toLowerCase();
     if (!/^[^@\s/]+@[^@\s/]+\.[^@\s/]+$/.test(address)) throw new Error('Bitte gib eine gültige Google-Adresse ein.');
     if (user !== account || !memberAdmin) return false;
     try {
-      await cloud.setMemberAccess(address, enabled);
+      const newAlias = values.get('alias')?.trim();
+      if (editAlias) await cloud.setMemberAlias(address, newAlias);
+      else await cloud.setMemberAccess(address, enabled, newAlias);
     } catch {
       throw new Error('Die Freigabe konnte nicht geändert werden.');
     }
     if (user !== account) return false;
     await refreshMembers();
-    message(enabled ? 'Mitglied freigeschaltet.' : 'Mitglied gesperrt.');
-  }, enabled ? 'Freischalten' : 'Sperren');
+    message(editAlias ? 'Alias gespeichert.' : enabled ? 'Mitglied freigeschaltet.' : 'Mitglied gesperrt.');
+  }, editAlias ? 'Speichern' : enabled ? 'Freischalten' : 'Sperren');
 }
 
 function renderLeadRepertoire() {
@@ -722,7 +789,8 @@ document.addEventListener('click', event => {
   if (action !== 'login' && action !== 'logout') return;
   const control = event.target.closest('[data-action]');
   control.disabled = true;
-  const operation = action === 'login' ? cloud.signIn() : cloud.signOut();
+  const operation = action === 'login' ? cloud.signIn()
+    : Promise.resolve(presenceSession?.leave()).then(() => cloud.signOut());
   operation.catch(() => message('Die Anmeldung konnte nicht geändert werden. Bitte versuche es erneut.'))
     .finally(() => { control.disabled = false; });
 });
@@ -732,13 +800,24 @@ app.addEventListener('click', event => {
   if (!control) return;
   const row = control.closest('[data-song]');
   const set = plan.sets.find(set => set.id === control.closest('[data-set]')?.dataset.set);
+  if (editActions.has(control.dataset.action) && !requireEditor()) return;
   switch (control.dataset.action) {
+    case 'claim-editor':
+      if (editorUid !== user?.uid) {
+        void presenceSession?.takeOver().catch(() => message('Die Bearbeitung konnte nicht übernommen werden.'));
+      }
+      break;
     case 'members-refresh': void refreshMembers(); break;
     case 'member-add': editMembership(); break;
     case 'member-enable':
     case 'member-disable':
       editMembership(control.closest('[data-member-email]').dataset.memberEmail, control.dataset.action === 'member-enable');
       break;
+    case 'member-alias': {
+      const email = control.closest('[data-member-email]').dataset.memberEmail;
+      editMembership(email, true, true);
+      break;
+    }
     case 'preview': preview = !preview; render(); app.querySelector('[data-action=preview]').focus(); break;
     case 'undo':
       if (previous && (!hosted || undoRevision === revision)) void change(previous, { undo: true });
@@ -815,13 +894,17 @@ window.addEventListener('blur', stopSetScroll);
 
 app.addEventListener('dragstart', event => {
   const handle = event.target.closest('[data-set-handle]');
+  const row = event.target.closest('[data-song]');
+  if ((handle || row) && !requireEditor()) {
+    event.preventDefault();
+    return;
+  }
   if (handle) {
     dragged = { setId: handle.closest('[data-set]').dataset.set };
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('text/plain', dragged.setId);
     return;
   }
-  const row = event.target.closest('[data-song]');
   if (!row) return;
   dragged = { songId: row.dataset.song, entryId: row.dataset.entry, sourceSetId: row.closest('[data-set]')?.dataset.set };
   event.dataTransfer.effectAllowed = dragged.entryId ? 'move' : 'copy';

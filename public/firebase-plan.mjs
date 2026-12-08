@@ -3,7 +3,8 @@ import {
   getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut,
 } from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js';
 import {
-  collection, doc, getDocFromServer, getDocsFromServer, getFirestore, onSnapshot, runTransaction, setDoc,
+  collection, deleteDoc, doc, getDocFromServer, getDocsFromServer, getFirestore, onSnapshot,
+  runTransaction, serverTimestamp, setDoc, updateDoc,
 } from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js';
 import { readPlan } from './planner.mjs';
 
@@ -19,6 +20,10 @@ export async function connectPlan() {
   const auth = getAuth(app);
   const database = getFirestore(app);
   const reference = doc(database, 'plans', 'band');
+  const editorReference = doc(database, 'plannerState', 'editor');
+  const presence = collection(database, 'plannerPresence');
+  const leaseMs = 90000;
+  const fresh = record => record?.updatedAt?.toMillis() > Date.now() - leaseMs;
 
   return {
     observeUser: callback => onAuthStateChanged(auth, callback),
@@ -30,9 +35,105 @@ export async function connectPlan() {
     },
     async listMembers() {
       const snapshot = await getDocsFromServer(collection(database, 'memberEmails'));
-      return snapshot.docs.map(record => ({ email: record.id, enabled: record.data().enabled }));
+      return snapshot.docs.map(record => ({ email: record.id, ...record.data() }));
     },
-    setMemberAccess: (email, enabled) => setDoc(doc(database, 'memberEmails', email), { enabled }),
+    setMemberAccess: (email, enabled, alias) => setDoc(doc(database, 'memberEmails', email),
+      { enabled, ...(alias === undefined ? {} : { alias }) }, { merge: true }),
+    setMemberAlias: (email, alias) => updateDoc(doc(database, 'memberEmails', email), { alias }),
+    startPresence(account, onChange, onError) {
+      const { uid } = account;
+      const ownPresence = doc(presence, uid);
+      let alias = (account.displayName?.trim() || 'Bandmitglied').slice(0, 60);
+      let people;
+      let editor;
+      let editorLoaded = false;
+      let stopped = false;
+      let heartbeat;
+      let claiming = false;
+
+      async function claim(mode) {
+        if (stopped || claiming) return false;
+        claiming = true;
+        try {
+          return await runTransaction(database, async transaction => {
+            const current = (await transaction.get(editorReference)).data();
+            if (stopped || (mode === 'automatic' && fresh(current))
+              || (mode === 'renew' && (!fresh(current) || current.uid !== uid))) return false;
+            transaction.set(editorReference, { uid, updatedAt: serverTimestamp() });
+            return true;
+          });
+        } finally {
+          claiming = false;
+        }
+      }
+
+      function publish() {
+        if (stopped || !people || !editorLoaded) return;
+        const active = people.filter(fresh);
+        const editorUid = fresh(editor) ? editor.uid : undefined;
+        onChange(active, editorUid);
+        if (!editorUid && active.length === 1 && active[0].uid === uid) {
+          void claim('automatic').catch(onError);
+        }
+      }
+
+      function pulse() {
+        if (stopped || heartbeat) return;
+        heartbeat = setDoc(ownPresence, { alias, updatedAt: serverTimestamp() })
+          .then(() => !stopped && editor?.uid === uid && fresh(editor) && claim('renew'))
+          .catch(onError)
+          .finally(() => { heartbeat = undefined; });
+      }
+
+      const unsubscribe = [
+        onSnapshot(presence, { includeMetadataChanges: true }, snapshot => {
+          if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+          people = snapshot.docs.map(record => ({ uid: record.id, ...record.data() }));
+          publish();
+        }, onError),
+        onSnapshot(editorReference, { includeMetadataChanges: true }, snapshot => {
+          if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+          editor = snapshot.data();
+          editorLoaded = true;
+          publish();
+        }, onError),
+      ];
+      if (account.emailVerified && account.email) {
+        unsubscribe.push(onSnapshot(doc(database, 'memberEmails', account.email.toLowerCase()), snapshot => {
+          alias = (snapshot.data()?.alias?.trim() || account.displayName?.trim() || 'Bandmitglied').slice(0, 60);
+          pulse();
+        }, onError));
+      }
+      const heartbeatTimer = setInterval(pulse, 25000);
+      const freshnessTimer = setInterval(publish, 3000);
+      pulse();
+
+      function stop() {
+        stopped = true;
+        clearInterval(heartbeatTimer);
+        clearInterval(freshnessTimer);
+        unsubscribe.forEach(cancel => cancel());
+      }
+
+      return {
+        stop,
+        takeOver: () => claim('manual'),
+        async leave() {
+          stop();
+          await Promise.race([
+            Promise.allSettled([
+              deleteDoc(ownPresence),
+              runTransaction(database, async transaction => {
+                if ((await transaction.get(editorReference)).data()?.uid === uid) {
+                  transaction.delete(editorReference);
+                }
+              }),
+            ]),
+            new Promise(resolve => setTimeout(resolve, 750)),
+          ]);
+        },
+      };
+    },
     watch: (callback, error) => onSnapshot(reference, { includeMetadataChanges: true }, snapshot => {
       if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
       if (!snapshot.exists()) {
@@ -50,6 +151,8 @@ export async function connectPlan() {
       const serialized = JSON.stringify(readPlan(plan));
       if (serialized.length > 250000) throw new Error('Shared plan exceeds size limit.');
       return runTransaction(database, async transaction => {
+        const editor = (await transaction.get(editorReference)).data();
+        if (editor?.uid !== auth.currentUser?.uid || !fresh(editor)) return 'editor';
         const current = await transaction.get(reference);
         const revision = current.exists() ? current.data().revision : 0;
         if (revision !== expectedRevision) return false;

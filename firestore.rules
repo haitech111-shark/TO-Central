@@ -35,10 +35,39 @@ service cloud.firestore {
 
     match /memberEmails/{email} {
       allow read: if membershipAdmin();
+      allow get: if googleUser() && request.auth.token.email_verified == true
+        && request.auth.token.email is string && request.auth.token.email.lower() == email;
       allow create, update: if membershipAdmin() && email == email.lower()
         && email.size() <= 254 && email.matches('[^@ /]+@[^@ /]+[.][^@ /]+')
-        && request.resource.data.keys().hasOnly(['enabled'])
-        && request.resource.data.enabled is bool;
+        && request.resource.data.keys().hasOnly(['enabled', 'alias'])
+        && request.resource.data.enabled is bool
+        && request.resource.data.get('alias', '') is string
+        && request.resource.data.get('alias', '').size() <= 60;
+    }
+
+    match /plannerPresence/{uid} {
+      allow read: if bandMember();
+      allow create, update: if bandMember() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['alias', 'updatedAt'])
+        && request.resource.data.alias is string
+        && request.resource.data.alias.size() > 0 && request.resource.data.alias.size() <= 60
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if googleUser() && request.auth.uid == uid;
+    }
+
+    match /plannerState/editor {
+      allow get: if bandMember();
+      allow create, update: if bandMember()
+        && request.resource.data.keys().hasOnly(['uid', 'updatedAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if googleUser() && resource.data.uid == request.auth.uid;
+    }
+
+    function currentEditor() {
+      let editor = get(/databases/$(database)/documents/plannerState/editor).data;
+      return editor.uid == request.auth.uid
+        && request.time - editor.updatedAt < duration.value(90, 's');
     }
 
     match /plans/band {
@@ -50,8 +79,8 @@ service cloud.firestore {
       }
 
       allow get: if bandMember();
-      allow create: if bandMember() && validPlan() && request.resource.data.revision == 1;
-      allow update: if bandMember() && validPlan()
+      allow create: if bandMember() && currentEditor() && validPlan() && request.resource.data.revision == 1;
+      allow update: if bandMember() && currentEditor() && validPlan()
         && request.resource.data.revision == resource.data.revision + 1;
     }
   }

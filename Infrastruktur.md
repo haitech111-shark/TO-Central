@@ -59,8 +59,8 @@ Der Ordner `public/` enthält die Web-App und wird öffentlich ausgeliefert. Ban
 ### Weitere Bandmitglieder freischalten
 
 1. Öffne als App-Admin den [Online-Planer](https://to-zentrale.web.app/) und wähle **Mitglieder verwalten → Mitglied freischalten**.
-2. Gib die Google-Adresse ein, mit der sich das Bandmitglied anmelden soll, und klicke auf **Freischalten**.
-3. Das Mitglied öffnet den Online-Planer und wählt **Mit Google anmelden**. Das freigeschaltete Konto kann lesen und bearbeiten. Über **Sperren** lässt sich eine per E-Mail erteilte Freigabe zurücknehmen.
+2. Gib die Google-Adresse und bei Bedarf einen Alias ein. Klicke auf **Freischalten**. Der Alias, zum Beispiel der Vorname, erscheint in der Anwesenheitsleiste des Planers.
+3. Das Mitglied öffnet den Online-Planer und wählt **Mit Google anmelden**. Das freigeschaltete Konto darf lesen und die Bearbeitung über seinen Namen übernehmen. Die Person mit dem umrandeten Namen hat aktuell die Bearbeitung. Ist nur eine Person aktiv, übernimmt sie automatisch. Über **Sperren** lässt sich eine per E-Mail erteilte Freigabe zurücknehmen.
 
 ### Bestehende UID-Freigaben und App-Admin
 
