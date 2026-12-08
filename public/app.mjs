@@ -37,6 +37,7 @@ let revision;
 let saving = false;
 let accessState = 'loading';
 let memberAdmin = false;
+let ownAlias = '';
 let memberList;
 let presenceSession;
 let onlineMembers = [];
@@ -124,6 +125,7 @@ async function startHostedPlan() {
       if (dialog.open) dialog.close();
       user = account;
       memberAdmin = false;
+      ownAlias = '';
       memberList = undefined;
       plan = emptySharedPlan;
       revision = undefined;
@@ -137,10 +139,11 @@ async function startHostedPlan() {
       accessState = account ? 'loading' : 'signedOut';
       render();
       if (!account) return;
-      void cloud.canManageMembers(account.uid).then(allowed => {
+      void cloud.readMemberProfile(account.uid).then(profile => {
         if (user !== account) return;
-        memberAdmin = allowed;
-        if (allowed && location.hash === '#mitglieder') void refreshMembers();
+        memberAdmin = profile.admin;
+        ownAlias = profile.alias;
+        if (memberAdmin && location.hash === '#mitglieder') void refreshMembers();
         else render();
       }).catch(() => {});
       stopWatching = cloud.watch((next, nextRevision) => {
@@ -407,7 +410,8 @@ function renderMembers() {
       `aria-label="${enabled ? 'Sperren' : 'Freischalten'}: ${html(email)}"`)}</div></div>`).join('');
   app.innerHTML = `<header><div><h1>Mitglieder verwalten</h1>
     <p class="subtle">Freigeschaltete Mitglieder melden sich mit ihrer Google-Adresse an und können den Bandplan bearbeiten.</p></div>
-    ${button('Mitglied freischalten', 'member-add', 'class="primary"')}</header>
+    <div class="actions">${button('Eigenen Alias bearbeiten', 'own-alias')}
+    ${button('Mitglied freischalten', 'member-add', 'class="primary"')}</div></header>
     <section class="panel lead-library" aria-label="Mitgliederfreigaben">${rows || (memberList
       ? '<p>Noch keine Freigaben per E-Mail eingetragen.</p>'
       : `<p>Freigaben noch nicht geladen.</p>${button('Liste laden', 'members-refresh')}`)}</section>`;
@@ -423,6 +427,25 @@ async function refreshMembers() {
   } catch {
     message('Die Freigabeliste konnte nicht geladen werden.');
   }
+}
+
+function editOwnAlias() {
+  const account = user;
+  form('Eigenen Alias bearbeiten', `
+    <label>Alias<input name="alias" maxlength="60" value="${html(ownAlias)}"></label>
+    <p class="subtle">Ohne Alias wird dein Google-Anzeigename verwendet, sofern keiner in deiner E-Mail-Freigabe hinterlegt ist.</p>
+  `, async values => {
+    if (user !== account || !memberAdmin) return false;
+    const alias = values.get('alias').trim();
+    try {
+      await cloud.setOwnAlias(account.uid, alias);
+    } catch {
+      throw new Error('Der Alias konnte nicht gespeichert werden.');
+    }
+    if (user !== account) return false;
+    ownAlias = alias;
+    message('Dein Alias wurde gespeichert.');
+  });
 }
 
 function editMembership(email, enabled = true, editAlias = false) {
@@ -809,6 +832,7 @@ app.addEventListener('click', event => {
       break;
     case 'members-refresh': void refreshMembers(); break;
     case 'member-add': editMembership(); break;
+    case 'own-alias': editOwnAlias(); break;
     case 'member-enable':
     case 'member-disable':
       editMembership(control.closest('[data-member-email]').dataset.memberEmail, control.dataset.action === 'member-enable');

@@ -31,6 +31,9 @@ service cloud.firestore {
 
     match /members/{uid} {
       allow get: if googleUser() && request.auth.uid == uid;
+      allow update: if membershipAdmin() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['alias'])
+        && request.resource.data.alias is string && request.resource.data.alias.size() <= 60;
     }
 
     match /memberEmails/{email} {

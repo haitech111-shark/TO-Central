@@ -29,10 +29,11 @@ export async function connectPlan() {
     observeUser: callback => onAuthStateChanged(auth, callback),
     signIn: () => signInWithPopup(auth, new GoogleAuthProvider()),
     signOut: () => signOut(auth),
-    async canManageMembers(uid) {
+    async readMemberProfile(uid) {
       const state = (await getDocFromServer(doc(database, 'members', uid))).data();
-      return state?.enabled === true && state.admin === true;
+      return { admin: state?.enabled === true && state.admin === true, alias: state?.alias ?? '' };
     },
+    setOwnAlias: (uid, alias) => updateDoc(doc(database, 'members', uid), { alias }),
     async listMembers() {
       const snapshot = await getDocsFromServer(collection(database, 'memberEmails'));
       return snapshot.docs.map(record => ({ email: record.id, ...record.data() }));
@@ -43,7 +44,9 @@ export async function connectPlan() {
     startPresence(account, onChange, onError) {
       const { uid } = account;
       const ownPresence = doc(presence, uid);
-      let alias = (account.displayName?.trim() || 'Bandmitglied').slice(0, 60);
+      let ownAlias;
+      let sharedAlias;
+      const currentAlias = () => (ownAlias || sharedAlias || account.displayName?.trim() || 'Bandmitglied').slice(0, 60);
       let people;
       let editor;
       let editorLoaded = false;
@@ -79,10 +82,14 @@ export async function connectPlan() {
 
       function pulse() {
         if (stopped || heartbeat) return;
+        const alias = currentAlias();
         heartbeat = setDoc(ownPresence, { alias, updatedAt: serverTimestamp() })
           .then(() => !stopped && editor?.uid === uid && fresh(editor) && claim('renew'))
           .catch(onError)
-          .finally(() => { heartbeat = undefined; });
+          .finally(() => {
+            heartbeat = undefined;
+            if (alias !== currentAlias()) pulse();
+          });
       }
 
       const unsubscribe = [
@@ -97,11 +104,17 @@ export async function connectPlan() {
           editorLoaded = true;
           publish();
         }, onError),
+        onSnapshot(doc(database, 'members', uid), snapshot => {
+          const previousAlias = currentAlias();
+          ownAlias = snapshot.data()?.alias?.trim();
+          if (currentAlias() !== previousAlias) pulse();
+        }, onError),
       ];
       if (account.emailVerified && account.email) {
         unsubscribe.push(onSnapshot(doc(database, 'memberEmails', account.email.toLowerCase()), snapshot => {
-          alias = (snapshot.data()?.alias?.trim() || account.displayName?.trim() || 'Bandmitglied').slice(0, 60);
-          pulse();
+          const previousAlias = currentAlias();
+          sharedAlias = snapshot.data()?.alias?.trim();
+          if (currentAlias() !== previousAlias) pulse();
         }, onError));
       }
       const heartbeatTimer = setInterval(pulse, 25000);
