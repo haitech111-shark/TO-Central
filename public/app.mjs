@@ -577,18 +577,20 @@ function editSet(set) {
       moveSetOnBoard(set.id, ordered[index + 1].id, true);
       dialog.close();
     };
-    element.querySelector('#set-delete').onclick = () => {
-      const confirmation = form('Set löschen?', `
-        <p>Möchtest du <strong>${html(set.title)}</strong> löschen?</p>
-        <p>Das Set wird auch aus allen Sammlungen entfernt. Die Songs bleiben im Repertoire.</p>
-      `, () => change(removeSet(plan, set.id)), 'Set löschen');
-      const confirm = confirmation.querySelector('[type=submit]');
-      confirm.classList.replace('primary', 'danger');
-      const cancel = confirmation.querySelector('[data-close]');
-      cancel.textContent = 'Abbrechen';
-      cancel.focus();
-    };
+    element.querySelector('#set-delete').onclick = () => confirmDeletion('Set löschen', set.title,
+      'Das Set wird auch aus allen Sammlungen entfernt. Die Songs bleiben im Repertoire.',
+      () => change(removeSet(plan, set.id)));
   }
+}
+
+function confirmDeletion(action, title, detail, onConfirm) {
+  const confirmation = form(`${action}?`, `
+    <p>Möchtest du <strong>${html(title)}</strong> löschen?</p>
+    <p>${html(detail)}</p>`, onConfirm, action);
+  confirmation.querySelector('[type=submit]').classList.replace('primary', 'danger');
+  const cancel = confirmation.querySelector('[data-close]');
+  cancel.textContent = 'Abbrechen';
+  cancel.focus();
 }
 
 function editOverviewPosition(set) {
@@ -610,13 +612,14 @@ function collectionRoute(collectionId) {
 
 function editCollection(collection) {
   const included = new Set(collection?.setIds ?? []);
-  form(collection ? 'Set-Sammlung bearbeiten' : 'Neue Set-Sammlung', `
+  const element = form(collection ? 'Set-Sammlung bearbeiten' : 'Neue Set-Sammlung', `
     <label>Name<input name="title" required maxlength="120" value="${html(collection?.title ?? '')}"></label>
     <fieldset><legend>Bestehende Sets auswählen</legend>
       <p class="subtle">Ausgewählte Sets bleiben mit allen Sammlungen verknüpft, in denen sie verwendet werden.</p>
       ${plan.sets.map(set => `<label class="checkbox"><input type="checkbox" name="set" value="${html(set.id)}"
         ${included.has(set.id) ? 'checked' : ''}>${html(set.title)}</label>`).join('') || '<p>Es sind noch keine Sets vorhanden.</p>'}
-    </fieldset>`, values => {
+    </fieldset>
+    ${collection ? '<button type="button" id="collection-delete" class="danger"><span aria-hidden="true">🗑</span> Sammlung löschen</button>' : ''}`, values => {
     const title = values.get('title').trim();
     if (!title) throw new Error('Bitte gib einen Namen ein.');
     const nextId = collection?.id ?? id();
@@ -625,6 +628,14 @@ function editCollection(collection) {
       return saved;
     });
   });
+  if (collection) {
+    element.querySelector('#collection-delete').onclick = () => confirmDeletion('Sammlung löschen', collection.title,
+      'Die enthaltenen Sets bleiben unter „Alle Sets“ und in ihren anderen Sammlungen verfügbar.', async () => {
+        const saved = await change({ ...plan, collections: plan.collections.filter(item => item.id !== collection.id) });
+        if (saved) location.hash = 'planer';
+        return saved;
+      });
+  }
 }
 
 function moveSong(songId, sourceSetId, entryId) {
