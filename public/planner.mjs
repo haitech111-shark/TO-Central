@@ -1,5 +1,15 @@
 export const sheetRoles = ['Default', 'Guitar', 'Bass', 'Drums', 'Vocal', 'Keys'];
 
+export function prependSet(plan, set, collectionId) {
+  const next = { ...plan, sets: [set, ...plan.sets] };
+  if (!collectionId || !plan.collections) return next;
+  return {
+    ...next,
+    collections: plan.collections.map(collection => collection.id === collectionId
+      ? { ...collection, setIds: [set.id, ...collection.setIds] } : collection),
+  };
+}
+
 export function collectionSets(plan, collectionId) {
   const collection = plan.collections?.find(item => item.id === collectionId);
   if (!collection) return plan.sets;

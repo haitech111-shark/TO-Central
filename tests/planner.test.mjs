@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { demo } from '../public/demo.mjs';
-import { collectionSets, exportRows, overviewColumns, placeSong, readPlan, saveCollection, setOverviewPosition } from '../public/planner.mjs';
+import { collectionSets, exportRows, overviewColumns, placeSong, prependSet, readPlan, saveCollection, setOverviewPosition } from '../public/planner.mjs';
+
+test('new sets appear first globally and in the active collection', () => {
+  const plan = saveCollection(demo, { id: 'event', title: 'Event', setIds: [demo.sets[1].id] });
+  const set = { id: 'new-set', title: 'New Set', entries: [] };
+  const updated = prependSet(plan, set, 'event');
+  assert.deepEqual(updated.sets, [set, ...demo.sets]);
+  assert.deepEqual(collectionSets(updated, 'event'), [set, demo.sets[1]]);
+});
 
 test('overview positions move a set and flow down each column before moving right', () => {
   const plan = { ...demo, sets: Array.from({ length: 6 }, (_, index) => ({ id: String(index + 1) })) };
