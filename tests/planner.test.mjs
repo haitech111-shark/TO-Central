@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { demo } from '../public/demo.mjs';
-import { collectionSets, exportRows, overviewColumns, placeSong, prependSet, readPlan, removeSet, saveCollection, setOverviewPosition } from '../public/planner.mjs';
+import { addSet, collectionSets, exportRows, overviewColumns, placeSong, readPlan, removeSet, saveCollection, setOverviewPosition } from '../public/planner.mjs';
 
 test('deleting a set removes all collection references and preserves repertoire songs', () => {
   const setId = demo.sets[0].id;
@@ -13,12 +13,23 @@ test('deleting a set removes all collection references and preserves repertoire 
   assert.equal(readPlan(deleted), deleted);
 });
 
-test('new sets appear first globally and in the active collection', () => {
+test('new sets take the next output position globally and in the active collection', () => {
   const plan = saveCollection(demo, { id: 'event', title: 'Event', setIds: [demo.sets[1].id] });
   const set = { id: 'new-set', title: 'New Set', entries: [] };
-  const updated = prependSet(plan, set, 'event');
-  assert.deepEqual(updated.sets, [set, ...demo.sets]);
-  assert.deepEqual(collectionSets(updated, 'event'), [set, demo.sets[1]]);
+  const updated = addSet(plan, set, 'event');
+  assert.deepEqual(updated.sets, [...demo.sets, set]);
+  assert.deepEqual(collectionSets(updated, 'event'), [demo.sets[1], set]);
+});
+
+test('a shared set can hold a different position in every collection', () => {
+  const setId = demo.sets[2].id;
+  const plan = saveCollection(saveCollection(demo, {
+    id: 'festival', title: 'Festival', setIds: [demo.sets[0].id, setId],
+  }), { id: 'carnival', title: 'Carnival', setIds: [demo.sets[1].id, setId] });
+  const updated = setOverviewPosition(plan, setId, 1, 'carnival');
+  for (const [collectionId, index] of [[undefined, 2], ['festival', 1], ['carnival', 0]]) {
+    assert.equal(collectionSets(updated, collectionId)[index].id, setId);
+  }
 });
 
 test('overview positions move a set and flow down each column before moving right', () => {

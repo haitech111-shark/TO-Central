@@ -1,5 +1,5 @@
 import { demo } from './demo.mjs';
-import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overviewColumns, collectionSets, saveCollection, prependSet, removeSet } from './planner.mjs';
+import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overviewColumns, collectionSets, saveCollection, addSet, removeSet } from './planner.mjs';
 import { makeOverviewPdf } from './overview-pdf.mjs';
 
 const app = document.querySelector('#app');
@@ -200,7 +200,10 @@ function activeSets() {
 }
 
 function setsOnBoard() {
-  const sets = new Map(activeSets().map(set => [set.id, set]));
+  const newestFirst = [...activeSets()].sort((left, right) =>
+    (Number.isFinite(right.createdAt) ? right.createdAt : 0)
+    - (Number.isFinite(left.createdAt) ? left.createdAt : 0));
+  const sets = new Map(newestFirst.map(set => [set.id, set]));
   const order = [...new Set([...boardOrder, ...sets.keys()])];
   return order.filter(id => sets.has(id)).map(id => sets.get(id));
 }
@@ -448,11 +451,11 @@ function editSet(set) {
       if (set) {
         return change({ ...plan, sets: plan.sets.map(item => item === set ? { ...set, title } : item) });
       }
-      const newSet = { id: id(), title, entries: [] };
+      const newSet = { id: id(), title, entries: [], createdAt: Date.now() };
       const previousOrder = boardOrder;
       const nextOrder = [newSet.id, ...boardOrder];
       boardOrder = nextOrder;
-      const saved = await change(prependSet(plan, newSet, selectedCollectionId));
+      const saved = await change(addSet(plan, newSet, selectedCollectionId));
       if (!saved && boardOrder === nextOrder) boardOrder = previousOrder;
       return saved;
     });

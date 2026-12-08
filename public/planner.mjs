@@ -11,13 +11,13 @@ export function removeSet(plan, setId) {
   return next;
 }
 
-export function prependSet(plan, set, collectionId) {
-  const next = { ...plan, sets: [set, ...plan.sets] };
+export function addSet(plan, set, collectionId) {
+  const next = { ...plan, sets: [...plan.sets, set] };
   if (!collectionId || !plan.collections) return next;
   return {
     ...next,
     collections: plan.collections.map(collection => collection.id === collectionId
-      ? { ...collection, setIds: [set.id, ...collection.setIds] } : collection),
+      ? { ...collection, setIds: [...collection.setIds, set.id] } : collection),
   };
 }
 
