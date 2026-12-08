@@ -314,7 +314,11 @@ function render() {
       ].join('')}
     </div></header>
     <div class="actions collection-controls">
-      <strong>${html(collection?.title ?? 'Alle Sets')}</strong>
+      <label for="collection">Set-Sammlung</label>
+      <select id="collection">
+        <option value="">Alle Sets</option>
+        ${collections.map(item => `<option value="${html(item.id)}" ${item === collection ? 'selected' : ''}>${html(item.title)}</option>`).join('')}
+      </select>
       ${preview ? '' : button('Neue Sammlung', 'collection-new') + (collection ? button('Sammlung bearbeiten', 'collection-edit') : '')}
     </div>
     <div class="board">
@@ -851,8 +855,15 @@ app.addEventListener('drop', event => {
   clearDrop();
 });
 document.addEventListener('dragend', () => { dragged = undefined; stopSetScroll(); clearDrop(); });
+app.addEventListener('change', event => {
+  if (event.target.id !== 'collection') return;
+  const collectionId = event.target.value;
+  location.hash = collectionId ? collectionRoute(collectionId) : 'planer';
+});
 window.addEventListener('hashchange', () => {
+  const restoreCollectionFocus = document.activeElement?.id === 'collection';
   render();
+  if (restoreCollectionFocus) app.querySelector('#collection')?.focus();
   if (memberAdmin && location.hash === '#mitglieder') void refreshMembers();
 });
 render();
