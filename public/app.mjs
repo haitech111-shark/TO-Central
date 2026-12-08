@@ -27,6 +27,8 @@ let boardOrder = [];
 let selectedCollectionId = '';
 let preview = false;
 let dragged;
+let setScrollFrame;
+let setScrollSpeed = 0;
 let statusTimer;
 let cloud;
 let user;
@@ -227,8 +229,24 @@ function render() {
   const route = location.hash.slice(1);
   const visiblePages = memberAdmin ? { ...pages, mitglieder: 'Mitglieder verwalten' } : pages;
   const page = Object.hasOwn(visiblePages, route) ? route : 'planer';
-  document.querySelector('#navigation').innerHTML = Object.entries(visiblePages).map(([key, title]) =>
-    `<a href="#${key}" ${key === page ? 'aria-current="page"' : ''}>${title}</a>`).join('')
+  const collections = plan.collections ?? [];
+  if (page === 'planer') {
+    const nextCollectionId = collections.find(collection => route === collectionRoute(collection.id))?.id ?? '';
+    if (selectedCollectionId !== nextCollectionId) {
+      selectedCollectionId = nextCollectionId;
+      boardOrder = [];
+    }
+  }
+  const nav = document.querySelector('#navigation');
+  nav.innerHTML = Object.entries(visiblePages).map(([key, title]) => {
+    const current = key === page && (key !== 'planer' || !selectedCollectionId);
+    const link = `<a href="#${key}" ${current ? 'aria-current="page"' : ''}>${title}</a>`;
+    if (key !== 'planer' || !collections.length) return link;
+    return `<div class="nav-group">${link}<div class="collection-nav" role="group" aria-label="Set-Sammlungen">
+      ${collections.map(collection => `<a href="#${html(collectionRoute(collection.id))}"
+        ${key === page && selectedCollectionId === collection.id ? 'aria-current="page"' : ''}>${html(collection.title)}</a>`).join('')}
+      </div></div>`;
+  }).join('')
     + (hosted ? button('Abmelden', 'logout') : '');
   if (page === 'mitglieder') {
     renderMembers();
@@ -296,10 +314,7 @@ function render() {
       ].join('')}
     </div></header>
     <div class="actions collection-controls">
-      <label for="collection">Set-Sammlung</label>
-      <select id="collection"><option value="">Alle Sets</option>
-        ${(plan.collections ?? []).map(item => `<option value="${html(item.id)}" ${item === collection ? 'selected' : ''}>${html(item.title)}</option>`).join('')}
-      </select>
+      <strong>${html(collection?.title ?? 'Alle Sets')}</strong>
       ${preview ? '' : button('Neue Sammlung', 'collection-new') + (collection ? button('Sammlung bearbeiten', 'collection-edit') : '')}
     </div>
     <div class="board">
@@ -495,6 +510,10 @@ function editOverviewPosition(set) {
   });
 }
 
+function collectionRoute(collectionId) {
+  return `planer/${encodeURIComponent(collectionId)}`;
+}
+
 function editCollection(collection) {
   const included = new Set(collection?.setIds ?? []);
   form(collection ? 'Set-Sammlung bearbeiten' : 'Neue Set-Sammlung', `
@@ -507,9 +526,10 @@ function editCollection(collection) {
     const title = values.get('title').trim();
     if (!title) throw new Error('Bitte gib einen Namen ein.');
     const nextId = collection?.id ?? id();
-    if (selectedCollectionId !== nextId) boardOrder = [];
-    selectedCollectionId = nextId;
-    return change(saveCollection(plan, { id: nextId, title, setIds: values.getAll('set') }));
+    return change(saveCollection(plan, { id: nextId, title, setIds: values.getAll('set') })).then(saved => {
+      if (saved) location.hash = collectionRoute(nextId);
+      return saved;
+    });
   });
 }
 
@@ -758,17 +778,36 @@ app.addEventListener('input', event => {
   else renderRepertoire();
 });
 
-app.addEventListener('change', event => {
-  if (event.target.id !== 'collection') return;
-  selectedCollectionId = event.target.value;
-  boardOrder = [];
-  render();
-  app.querySelector('#collection').focus();
-});
-
 function clearDrop() {
   app.querySelector('.drop-target')?.classList.remove('drop-target');
 }
+
+function stopSetScroll() {
+  cancelAnimationFrame(setScrollFrame);
+  setScrollFrame = undefined;
+  setScrollSpeed = 0;
+}
+
+function scrollSetFrame() {
+  if (!dragged?.setId || !setScrollSpeed) return stopSetScroll();
+  window.scrollBy({ top: setScrollSpeed, behavior: 'instant' });
+  setScrollFrame = requestAnimationFrame(scrollSetFrame);
+}
+
+document.addEventListener('dragover', event => {
+  if (!dragged?.setId) return;
+  const edge = 72;
+  const distanceFromBottom = window.innerHeight - event.clientY;
+  if (event.clientY < edge) setScrollSpeed = -Math.ceil((edge - event.clientY) / 4);
+  else if (distanceFromBottom < edge) setScrollSpeed = Math.ceil((edge - distanceFromBottom) / 4);
+  else return stopSetScroll();
+  if (setScrollFrame === undefined) setScrollFrame = requestAnimationFrame(scrollSetFrame);
+});
+document.addEventListener('dragleave', event => {
+  if (!event.relatedTarget && (event.clientX <= 0 || event.clientY <= 0
+    || event.clientX >= window.innerWidth || event.clientY >= window.innerHeight)) stopSetScroll();
+});
+window.addEventListener('blur', stopSetScroll);
 
 app.addEventListener('dragstart', event => {
   const handle = event.target.closest('[data-set-handle]');
@@ -808,9 +847,10 @@ app.addEventListener('drop', event => {
     }
   }
   dragged = undefined;
+  stopSetScroll();
   clearDrop();
 });
-app.addEventListener('dragend', () => { dragged = undefined; clearDrop(); });
+document.addEventListener('dragend', () => { dragged = undefined; stopSetScroll(); clearDrop(); });
 window.addEventListener('hashchange', () => {
   render();
   if (memberAdmin && location.hash === '#mitglieder') void refreshMembers();
