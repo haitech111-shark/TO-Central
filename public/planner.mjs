@@ -1,5 +1,28 @@
 export const sheetRoles = ['Default', 'Guitar', 'Bass', 'Drums', 'Vocal', 'Keys'];
 
+export const markingPalette = [
+  { id: 'red', name: 'Rot', label: 'Sängerin', color: '#ad2024' },
+  { id: 'black', name: 'Schwarz', label: 'Keyboard / andere', color: '#141414' },
+  { id: 'brown', name: 'Braun', label: 'Zu klären', color: '#784b00' },
+  { id: 'blue', name: 'Blau', label: 'Blau', color: '#2455a1' },
+  { id: 'green', name: 'Grün', label: 'Grün', color: '#196645' },
+  { id: 'purple', name: 'Violett', label: 'Violett', color: '#73429b' },
+  { id: 'orange', name: 'Orange', label: 'Orange', color: '#a34c0c' },
+  { id: 'pink', name: 'Pink', label: 'Pink', color: '#a72c68' },
+];
+
+const legacyMarkings = new Map([['singer', 'red'], ['other', 'black'], ['review', 'brown']]);
+
+export function markingId(song) {
+  return song?.marking ?? legacyMarkings.get(song?.vocal) ?? 'black';
+}
+
+export function markings(plan) {
+  return markingPalette.map(marking => ({
+    ...marking, label: plan.markingLabels?.[marking.id] ?? marking.label,
+  }));
+}
+
 export function removeSet(plan, setId) {
   if (!plan.sets.some(set => set.id === setId)) return plan;
   const next = { ...plan, sets: plan.sets.filter(set => set.id !== setId) };
@@ -76,10 +99,16 @@ export function readPlan(value) {
   for (const song of value.songs) {
     if (!isTitle(song?.id) || ids.has(song.id) || !isTitle(song.title)
       || (song.comment !== undefined && (typeof song.comment !== 'string' || song.comment.length > 300))
-      || !['singer', 'other', 'review'].includes(song.vocal)) {
+      || (song.marking === undefined ? !legacyMarkings.has(song.vocal)
+        : !markingPalette.some(marking => marking.id === song.marking))) {
       throw new Error('Invalid song.');
     }
     ids.add(song.id);
+  }
+  if (value.markingLabels !== undefined && (!value.markingLabels || typeof value.markingLabels !== 'object'
+    || Array.isArray(value.markingLabels) || Object.entries(value.markingLabels).some(([id, label]) =>
+      !markingPalette.some(marking => marking.id === id) || !isTitle(label) || label.length > 30))) {
+    throw new Error('Invalid marking labels.');
   }
   for (const set of value.sets) {
     if (!isTitle(set?.id) || ids.has(set.id) || !isTitle(set.title) || !Array.isArray(set.entries)) {

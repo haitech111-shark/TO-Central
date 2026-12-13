@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { demo } from '../public/demo.mjs';
-import { addSet, collectionSets, exportRows, overviewColumns, placeSong, readPlan, removeSet, saveCollection, setOverviewPosition } from '../public/planner.mjs';
+import { addSet, collectionSets, exportRows, markingId, markings, overviewColumns, placeSong, readPlan, removeSet, saveCollection, setOverviewPosition } from '../public/planner.mjs';
+
+test('marking labels are configurable while legacy songs retain their colors', () => {
+  const plan = structuredClone(demo);
+  plan.markingLabels = { red: 'Lead Vocal', blue: 'Gast' };
+  plan.songs[1] = { id: plan.songs[1].id, title: 'Gastlied', marking: 'blue' };
+  assert.equal(readPlan(plan), plan);
+  assert.equal(markingId(plan.songs[0]), 'red');
+  assert.equal(markingId(plan.songs[1]), 'blue');
+  assert.equal(markings(plan).find(marking => marking.id === 'red').label, 'Lead Vocal');
+  assert.equal(markings(plan).length, 8);
+  assert.throws(() => readPlan({ ...plan, markingLabels: { unknown: 'Test' } }), /Invalid marking labels/);
+});
 
 test('deleting a set removes all collection references and preserves repertoire songs', () => {
   const setId = demo.sets[0].id;

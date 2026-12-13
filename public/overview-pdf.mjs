@@ -1,4 +1,4 @@
-import { overviewColumns } from './planner.mjs';
+import { markingId, markings, overviewColumns } from './planner.mjs';
 
 export async function makeOverviewPdf(pdfLib, plan, collectionTitle) {
   const { PDFDocument, StandardFonts, rgb } = pdfLib;
@@ -7,17 +7,29 @@ export async function makeOverviewPdf(pdfLib, plan, collectionTitle) {
   const bold = await document.embedFont(StandardFonts.HelveticaBold);
   const supported = new Set(font.getCharacterSet());
   const songs = new Map(plan.songs.map(song => [song.id, song]));
-  const colors = {
-    singer: rgb(.68, .13, .14),
-    other: rgb(.08, .08, .08),
-    review: rgb(.47, .29, 0),
-  };
+  const palette = markings(plan);
+  const colors = new Map(palette.map(item => [item.id, rgb(...item.color.slice(1).match(/../g)
+    .map(channel => Number.parseInt(channel, 16) / 255))]));
+  const pdfText = text => [...text].map(char => supported.has(char.codePointAt(0)) ? char : '?').join('');
   const green = rgb(.13, .27, .20);
   const width = 595.28;
   const height = 841.89;
   const margin = 30;
   const gap = 14;
-  const top = collectionTitle ? 94 : 78;
+  let legendX = margin;
+  let legendY = 54;
+  const legend = palette.map(item => {
+    const text = pdfText(item.label);
+    const space = font.widthOfTextAtSize(text, 8) + 17;
+    if (legendX + space > width - margin) {
+      legendX = margin;
+      legendY += 12;
+    }
+    const position = { text, x: legendX, y: height - legendY, color: colors.get(item.id) };
+    legendX += space;
+    return position;
+  });
+  const top = legendY + (collectionTitle ? 40 : 24);
   const columnCount = Math.max(1, overviewColumns(plan.sets).length);
   const columnWidth = (width - 2 * margin - (columnCount - 1) * gap) / columnCount;
   let page;
@@ -29,20 +41,20 @@ export async function makeOverviewPdf(pdfLib, plan, collectionTitle) {
     if (column === 0) {
       page = document.addPage([width, height]);
       page.drawText('Törn On!  /  Setübersicht', { x: margin, y: height - 38, font: bold, size: 18, color: green });
-      page.drawText('Rot: Sängerin   Schwarz: Keyboard / andere   Braun: Gesang prüfen',
-        { x: margin, y: height - 54, font, size: 8, color: green });
+      for (const { text, x, y, color } of legend) {
+        page.drawRectangle({ x, y: y + 1, width: 5, height: 5, color });
+        page.drawText(text, { x: x + 8, y, font, size: 8, color });
+      }
       if (collectionTitle) {
-        const title = [...collectionTitle].map(char => supported.has(char.codePointAt(0)) ? char : '?').join('');
-        page.drawText(title, { x: margin, y: height - 70, font: bold, size: 9, color: green, maxWidth: width - 2 * margin });
+        page.drawText(pdfText(collectionTitle), { x: margin, y: height - legendY - 16, font: bold, size: 9, color: green, maxWidth: width - 2 * margin });
       }
     }
     y = height - top;
   }
 
   function wrap(text, typeface, size, indent = 0) {
-    const characters = [...text].map(char => supported.has(char.codePointAt(0)) ? char : '?');
     const lines = [];
-    let remaining = characters.join('');
+    let remaining = pdfText(text);
     while (remaining) {
       let end = remaining.length;
       while (typeface.widthOfTextAtSize(remaining.slice(0, end), size) > columnWidth - 10 - indent) end--;
@@ -67,7 +79,7 @@ export async function makeOverviewPdf(pdfLib, plan, collectionTitle) {
       const song = songs.get(entry.songId);
       const lines = wrap(`${index + 1}. ${song.title}`, font, 9);
       const comment = wrap(song.comment?.trim().replace(/\s+/g, ' ') ?? '', font, 7, 9);
-      return { lines, comment, color: colors[song.vocal], height: lines.length * 12 + comment.length * 10 };
+      return { lines, comment, color: colors.get(markingId(song)), height: lines.length * 12 + comment.length * 10 };
     });
     return {
       set, heading, rows,

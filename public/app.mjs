@@ -1,5 +1,5 @@
 import { demo } from './demo.mjs';
-import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overviewColumns, collectionSets, saveCollection, addSet, removeSet } from './planner.mjs';
+import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overviewColumns, collectionSets, saveCollection, addSet, removeSet, markingId, markings } from './planner.mjs';
 import { makeOverviewPdf } from './overview-pdf.mjs';
 
 const app = document.querySelector('#app');
@@ -9,7 +9,6 @@ const storageKey = 'to-central-plan-v1';
 const hosted = !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 const emptySharedPlan = { version: 1, id: 'to-central-band', songs: [], sets: [] };
 const pages = { planer: 'Setlisten', leadsheets: 'Lead-Sheets', gigs: 'Gigs', booking: 'Booking', technik: 'Technik', promo: 'Promo', finanzen: 'Finanzen' };
-const vocalLabels = { singer: 'Sängerin', other: 'Keyboard / andere', review: 'Gesang prüfen' };
 const abbreviations = { Default: 'D', Guitar: 'G', Bass: 'B', Drums: 'Dr', Vocal: 'V', Keys: 'K' };
 const html = value => String(value).replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -42,7 +41,7 @@ let memberList;
 let presenceSession;
 let onlineMembers = [];
 let editorUid;
-const editActions = new Set(['song', 'set', 'collection-new', 'collection-edit', 'position', 'move', 'undo']);
+const editActions = new Set(['song', 'set', 'collection-new', 'collection-edit', 'position', 'move', 'undo', 'markings']);
 const sheets = new Map();
 
 function message(text) {
@@ -231,10 +230,23 @@ function download(bytes, type, filename) {
 }
 
 function songName(song) {
-  const title = `<span class="song-name ${song.vocal}" title="${vocalLabels[song.vocal]}">${html(song.title)}${song.vocal === 'review' ? ' · prüfen' : ''}</span>`;
+  const marking = markings(plan).find(item => item.id === markingId(song));
+  const title = `<span class="song-name" style="color:${marking.color}" title="${html(marking.label)}">${html(song.title)}</span>`;
   return song.comment?.trim()
     ? `<span class="song-text">${title}<span class="song-comment">${html(song.comment)}</span></span>`
     : title;
+}
+
+function editMarkings() {
+  const palette = markings(plan);
+  form('Markierungen bearbeiten', palette.map(item => `
+    <label><span style="color:${item.color}">● ${item.name}</span>
+      <input name="${item.id}" maxlength="30" required value="${html(item.label)}">
+    </label>`).join(''), values => {
+    const labels = palette.map(item => [item.id, values.get(item.id).trim()]);
+    if (labels.some(([, label]) => !label)) throw new Error('Bitte gib für jede Farbe eine Bezeichnung ein.');
+    return change({ ...plan, markingLabels: Object.fromEntries(labels) });
+  });
 }
 
 function button(label, action, attrs = '') {
@@ -393,7 +405,10 @@ function render() {
         <div class="repertoire"></div></section>`}
       <section class="${preview ? 'preview' : ''}">
         <div class="panel-heading"><h2>Sets</h2>${preview ? '' : button('Neues Set', 'set')}</div>
-        <div class="legend"><span class="singer">● Sängerin</span><span class="other">● Keyboard / andere</span><span class="review">● Gesang prüfen</span></div>
+        <div class="legend" aria-label="Markierungen">
+          ${markings(plan).map(item => `<span style="color:${item.color}">● ${html(item.label)}</span>`).join('')}
+          ${preview ? '' : button('Markierungen bearbeiten', 'markings')}
+        </div>
         <div class="sets">${setCards || '<p>Lege ein Set an, um Songs einzuordnen.</p>'}</div>
       </section>
     </div>`;
@@ -512,8 +527,8 @@ function editSong(song) {
     <fieldset><legend>Song bearbeiten</legend>
     <label>Titel<input name="title" required maxlength="200" value="${html(song?.title ?? '')}"></label>
     <label>Kommentar (optional)<textarea name="comment" rows="3" maxlength="300">${html(song?.comment ?? '')}</textarea></label>
-    <label>Gesang<select name="vocal">${Object.entries(vocalLabels).map(([value, label]) =>
-      `<option value="${value}" ${value === (song?.vocal ?? 'other') ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+    <label>Markierung<select name="marking">${markings(plan).map(item =>
+      `<option value="${item.id}" ${item.id === markingId(song) ? 'selected' : ''}>${html(item.label)} (${item.name})</option>`).join('')}</select></label>
     </fieldset>
     ${song ? `<fieldset id="song-assignment"><legend>Set zuordnen</legend>
       ${canAdd ? `<label>Set<select name="target">${sets.map(set =>
@@ -530,7 +545,7 @@ function editSong(song) {
     const title = values.get('title').trim();
     if (!title) throw new Error('Bitte gib einen Titel ein.');
     const comment = values.get('comment').trim();
-    const updated = { id: song?.id ?? id(), title, vocal: values.get('vocal'), ...(comment ? { comment } : {}) };
+    const updated = { id: song?.id ?? id(), title, marking: values.get('marking'), ...(comment ? { comment } : {}) };
     if (!await change({ ...plan, songs: song ? plan.songs.map(item => item.id === song.id ? updated : item) : [...plan.songs, updated] })) return false;
     if (song) {
       element.querySelector('[role=alert]').textContent = 'Song gespeichert.';
@@ -844,6 +859,7 @@ app.addEventListener('click', event => {
     case 'members-refresh': void refreshMembers(); break;
     case 'member-add': editMembership(); break;
     case 'own-alias': editOwnAlias(); break;
+    case 'markings': editMarkings(); break;
     case 'member-enable':
     case 'member-disable':
       editMembership(control.closest('[data-member-email]').dataset.memberEmail, control.dataset.action === 'member-enable');
