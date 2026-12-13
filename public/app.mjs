@@ -312,10 +312,11 @@ function render() {
   }
   const nav = document.querySelector('#navigation');
   nav.innerHTML = Object.entries(visiblePages).map(([key, title]) => {
-    const current = key === page && (key !== 'planer' || !selectedCollectionId);
+    const current = key === page && key !== 'planer';
     const link = `<a href="#${key}" ${current ? 'aria-current="page"' : ''}>${title}</a>`;
-    if (key !== 'planer' || !collections.length) return link;
+    if (key !== 'planer') return link;
     return `<div class="nav-group">${link}<div class="collection-nav" role="group" aria-label="Set-Sammlungen">
+      <a href="#planer" ${page === 'planer' && !selectedCollectionId ? 'aria-current="page"' : ''}>Alle Sets</a>
       ${collections.map(collection => `<a href="#${html(collectionRoute(collection.id))}"
         ${key === page && selectedCollectionId === collection.id ? 'aria-current="page"' : ''}>${html(collection.title)}</a>`).join('')}
       </div></div>`;
