@@ -137,27 +137,31 @@ dialog input[type=file] { width: 100%; }
   .collection-nav { display: flex; flex-wrap: wrap; }
 }
 .mobile-only { display: none; }
+[data-planner-mode="mobile"] .board { grid-template-columns: minmax(0, 1fr); }
+[data-planner-mode="mobile"] #status { pointer-events: none; }
+[data-planner-mode="mobile"] .preview .sets { grid-template-columns: minmax(0, 1fr); }
+[data-planner-mode="mobile"] .mobile-only { display: revert; }
+[data-planner-mode="mobile"] .desktop-only,
+[data-planner-mode="mobile"] .mobile-panel-sets .planner-repertoire,
+[data-planner-mode="mobile"] .mobile-panel-repertoire .planner-sets,
+[data-planner-mode="mobile"] .planner-sets .set:not(.mobile-active-set) { display: none; }
+[data-planner-mode="mobile"] .mobile-tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: .45rem; margin-bottom: .9rem; }
+[data-planner-mode="mobile"] .mobile-tabs button[aria-pressed=true] { background: var(--accent); color: white; }
+[data-planner-mode="mobile"] .mobile-set-picker { display: grid; gap: .3rem; margin: .75rem 0; }
+[data-planner-mode="mobile"] .mobile-set-picker select { width: 100%; }
+[data-planner-mode="mobile"] .planner-repertoire .repertoire { max-height: none; }
+[data-planner-mode="mobile"] .planner-repertoire .song { grid-template-columns: minmax(0, 1fr) auto; }
+[data-planner-mode="mobile"] .planner-repertoire .song > [aria-hidden=true] { display: none; }
+[data-planner-mode="mobile"] .planner-repertoire .actions, [data-planner-mode="mobile"] .mobile-song-actions { flex-wrap: nowrap; gap: .25rem; }
+[data-planner-mode="mobile"] .planner-repertoire .song button, [data-planner-mode="mobile"] .mobile-song-actions button { min-height: 44px; padding-inline: .5rem; }
+[data-planner-mode="mobile"] .mobile-song-actions button { min-width: 44px; }
 @media (max-width: 580px) {
-  .board { grid-template-columns: minmax(0, 1fr); }
-  #status { pointer-events: none; }
-  .preview .sets { grid-template-columns: minmax(0, 1fr); }
-  .mobile-only { display: revert; }
-  .desktop-only, .mobile-panel-sets .planner-repertoire, .mobile-panel-repertoire .planner-sets,
-  .planner-sets .set:not(.mobile-active-set) { display: none; }
-  .mobile-tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: .45rem; margin-bottom: .9rem; }
-  .mobile-tabs button[aria-pressed=true] { background: var(--accent); color: white; }
-  .mobile-set-picker { display: grid; gap: .3rem; margin: .75rem 0; }
-  .mobile-set-picker select { width: 100%; }
-  .planner-repertoire .repertoire { max-height: none; }
-  .planner-repertoire .song { grid-template-columns: minmax(0, 1fr) auto; }
-  .planner-repertoire .song > [aria-hidden=true] { display: none; }
-  .planner-repertoire .actions, .mobile-song-actions { flex-wrap: nowrap; gap: .25rem; }
-  .planner-repertoire .song button, .mobile-song-actions button { min-height: 44px; padding-inline: .5rem; }
-  .mobile-song-actions button { min-width: 44px; }
+  [data-planner-mode="desktop"] main:has(.planner-sets) { overflow-x: auto; }
+  [data-planner-mode="desktop"] .board:has(.planner-sets) { min-width: 48rem; }
 }
 @media print {
   body { display: block; background: white; }
-  .sidebar, .actions, #status, .legend, #planner-presence, .mobile-tabs { display: none; }
+  .sidebar, .actions, #status, .legend, #planner-presence, [data-planner-mode] .mobile-tabs { display: none; }
   main { padding: 0; }
   .preview .sets { grid-template-columns: repeat(3, 1fr); }
   .song-name { print-color-adjust: exact; }

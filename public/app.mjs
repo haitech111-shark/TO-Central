@@ -6,6 +6,20 @@ const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
 const status = document.querySelector('#status');
 const storageKey = 'to-central-plan-v1';
+const plannerModeKey = 'to-central-planner-mode';
+const narrowScreen = matchMedia('(max-width: 580px)');
+let plannerModePreference;
+try {
+  const savedMode = localStorage.getItem(plannerModeKey);
+  if (savedMode === 'mobile' || savedMode === 'desktop') plannerModePreference = savedMode;
+} catch {
+  // The automatic layout still works when browser storage is unavailable.
+}
+
+function plannerMode() {
+  return plannerModePreference ?? (narrowScreen.matches ? 'mobile' : 'desktop');
+}
+
 let installPrompt;
 window.addEventListener('beforeinstallprompt', event => {
   event.preventDefault();
@@ -333,6 +347,7 @@ function moveSetOnBoard(source, target, after = false) {
 }
 
 function render() {
+  document.body.dataset.plannerMode = plannerMode();
   if (hosted && accessState !== 'ready') {
     document.querySelector('#navigation').replaceChildren();
     renderAccess();
@@ -429,6 +444,7 @@ function render() {
     <p class="subtle">${plan.songs.length} Songs · ${visibleSets.length} Sets · ${hosted ? 'Gemeinsamer Bandplan' : 'Auf diesem Gerät gespeichert'}</p></div>
     <div class="actions">
       ${button(preview ? 'Zum Planer' : 'Vorschau', 'preview', 'class="primary"')}
+      ${button(plannerMode() === 'mobile' ? 'Desktop-Ansicht' : 'Mobil-Ansicht', 'toggle-planner-mode')}
       ${preview ? button('Setübersicht als PDF', 'overview-pdf') : [
         button('Import / Sicherung', 'import'),
         button('Rückgängig', 'undo', previous && (!hosted || (!saving && undoRevision === revision)) ? '' : 'disabled'),
@@ -937,6 +953,16 @@ app.addEventListener('click', event => {
       break;
     }
     case 'preview': preview = !preview; render(); app.querySelector('[data-action=preview]').focus(); break;
+    case 'toggle-planner-mode':
+      plannerModePreference = plannerMode() === 'mobile' ? 'desktop' : 'mobile';
+      try {
+        localStorage.setItem(plannerModeKey, plannerModePreference);
+      } catch {
+        // Keep the selected layout for this session.
+      }
+      render();
+      app.querySelector('[data-action=toggle-planner-mode]')?.focus();
+      break;
     case 'undo':
       if (previous && (!hosted || undoRevision === revision)) void change(previous, { undo: true });
       break;
@@ -1086,6 +1112,9 @@ window.addEventListener('hashchange', () => {
   render();
   if (restoreCollectionFocus) app.querySelector('#collection')?.focus();
   if (memberAdmin && location.hash === '#mitglieder') void refreshMembers();
+});
+narrowScreen.addEventListener('change', () => {
+  if (!plannerModePreference) render();
 });
 render();
 if (hosted) void startHostedPlan();
