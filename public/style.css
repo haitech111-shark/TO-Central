@@ -327,6 +327,13 @@ body[data-planner-mode="mobile"] { display: block; }
 .mobile-set-link { color: inherit; text-decoration: none; }
 .mobile-set-link > span:last-child { color: var(--accent); font-size: 1.6rem; padding-inline: .3rem; }
 .mobile-add { background: #e7f2e8; border-color: #c6dbcb; }
+.mobile-assign-icon { display: inline-flex; align-items: center; gap: .16rem; font-size: 1.1rem; }
+.mobile-assign-icon::before {
+  content: '';
+  width: .75rem;
+  height: .75rem;
+  background: repeating-linear-gradient(to bottom, currentColor 0 2px, transparent 2px 5px);
+}
 .mobile-empty { padding: .8rem; color: var(--muted); }
 .mobile-overview { display: grid; gap: .65rem; }
 .mobile-overview .set { break-inside: avoid; }

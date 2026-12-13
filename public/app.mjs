@@ -659,7 +659,10 @@ function renderMobileSongs() {
       <div>${songName(song)}${counts.has(song.id) ? `<small>${counts.get(song.id)}× im Set</small>` : ''}</div>
       <div class="mobile-toolbar">
         ${selected ? '' : button('…', 'song', `class="mobile-icon-button" aria-label="Optionen für Song: ${html(song.title)}"`)}
-        ${button('+', selected ? 'mobile-pick-song' : 'mobile-add', `class="mobile-icon-button mobile-add" aria-label="Zu Set hinzufügen: ${html(song.title)}"`)}
+        ${selected
+          ? button('+', 'mobile-pick-song', `class="mobile-icon-button mobile-add" aria-label="Zu Set hinzufügen: ${html(song.title)}"`)
+          : button('<span class="mobile-assign-icon" aria-hidden="true">+</span>', 'mobile-add',
+            `class="mobile-icon-button mobile-add" aria-label="Song einem Set zuweisen: ${html(song.title)}"`)}
       </div>
     </div>`).join('') || '<p class="mobile-empty">Keine passenden Songs.</p>';
 }
