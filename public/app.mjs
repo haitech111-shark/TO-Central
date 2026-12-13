@@ -2,6 +2,8 @@ import { demo } from './demo.mjs';
 import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overviewColumns, collectionSets, saveCollection, addSet, removeSet, markingId, markings } from './planner.mjs';
 import { makeOverviewPdf } from './overview-pdf.mjs';
 import { gigStatuses, prepareGig } from './gigs.mjs';
+import { needsCalendarSync, syncCalendarEvent } from './gig-calendar.mjs';
+import { googleCalendar } from './google-calendar.mjs';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -60,6 +62,11 @@ let stopWatchingGigs;
 let gigs;
 let gigError = false;
 let gigFilter = '';
+let stopWatchingCalendarConfig;
+let calendarConfig;
+let calendarToken;
+let calendarConnecting = false;
+const calendarSyncs = new Set();
 let revision;
 let saving = false;
 let accessState = 'loading';
@@ -163,6 +170,7 @@ async function startHostedPlan() {
       stopWatching?.();
       stopWatchingGigs?.();
       stopWatchingGigs = undefined;
+      stopCalendar();
       gigs = undefined;
       gigError = false;
       gigFilter = '';
@@ -219,6 +227,7 @@ async function startHostedPlan() {
         if (dialog.open) dialog.close();
         stopWatchingGigs?.();
         stopWatchingGigs = undefined;
+        stopCalendar();
         gigs = undefined;
         plan = emptySharedPlan;
         stopPresence();
@@ -809,6 +818,16 @@ window.visualViewport?.addEventListener('scroll', updateDialogViewport);
 window.addEventListener('resize', updateDialogViewport);
 
 function renderGigBoard() {
+  if (hosted && !stopWatchingCalendarConfig) {
+    const account = user;
+    stopWatchingCalendarConfig = cloud.watchCalendarConfig(config => {
+      if (user !== account) return;
+      calendarConfig = config;
+      if (location.hash === '#gigs') renderGigBoard();
+    }, () => {
+      if (user === account) message('Die Kalendereinstellungen konnten nicht geladen werden.');
+    });
+  }
   if (hosted && !stopWatchingGigs && !gigError) {
     const account = user;
     stopWatchingGigs = cloud.watchGigs(records => {
@@ -853,15 +872,120 @@ function renderGigBoard() {
           <h3>${html(gig.title)}</h3>
           <p>${dateLabel(gig.date)}${gig.location ? ` · ${html(gig.location)}` : ''}</p>
           ${gig.notes ? `<p class="gig-notes">${html(gig.notes)}</p>` : ''}
-          ${button('Bearbeiten', 'gig-edit', `aria-label="Gig bearbeiten: ${html(gig.title)}"`)}
+          ${hosted && calendarConfig && needsCalendarSync(gig) ? '<p>Kalenderabgleich ausstehend</p>' : ''}
+          <div class="actions">
+            ${button('Bearbeiten', 'gig-edit', `aria-label="Gig bearbeiten: ${html(gig.title)}"`)}
+            ${hosted && calendarConfig && needsCalendarSync(gig) ? button('Kalender abgleichen', 'gig-calendar-sync',
+              calendarSyncs.has(gig.id) || calendarConnecting ? 'disabled' : '') : ''}
+          </div>
         </article>`).join('')}
       </section>`;
     }).join('');
-  app.innerHTML = `${header}<label class="gig-filter">Status filtern<select id="gig-filter">
+  const calendarControls = hosted ? `<div class="actions gig-calendar-controls">
+    ${calendarConfig ? calendarToken ? '<span>Google-Kalender verbunden</span>'
+      : button('Google-Kalender verbinden', 'gig-calendar-connect', calendarConnecting ? 'disabled' : '')
+      : '<span>Bandkalender noch nicht eingerichtet</span>'}
+    ${memberAdmin ? button('Kalendereinstellungen', 'gig-calendar-settings') : ''}
+  </div>` : '';
+  app.innerHTML = `${header}${calendarControls}<label class="gig-filter">Status filtern<select id="gig-filter">
     <option value="">Alle Status</option>${Object.entries(gigStatuses).map(([status, title]) =>
     `<option value="${status}"${status === gigFilter ? ' selected' : ''}>${title}</option>`).join('')}
     </select></label>
     <div class="gig-board">${groups || `<p>${gigs.length ? 'Für diesen Status gibt es keine Gigs.' : 'Hier erscheinen deine Gigs, sobald du die erste Anfrage erfasst hast.'}</p>`}</div>`;
+}
+
+function stopCalendar() {
+  stopWatchingCalendarConfig?.();
+  stopWatchingCalendarConfig = undefined;
+  calendarConfig = undefined;
+  calendarToken = undefined;
+  calendarConnecting = false;
+  calendarSyncs.clear();
+}
+
+function editCalendarSettings() {
+  const account = user;
+  form('Bandkalender einrichten', `
+    <p>Trage die Kalender-IDs aus den Google-Kalendereinstellungen ein. Für den Abgleich braucht das verbundene Google-Konto Schreibrechte in beiden Kalendern.</p>
+    <label>Kalender-ID für Törn On! Anfragen<input name="inquiries" maxlength="254" required value="${html(calendarConfig?.inquiries ?? '')}"></label>
+    <label>Kalender-ID für Törn On! Gigs + Proben<input name="confirmed" maxlength="254" required value="${html(calendarConfig?.confirmed ?? '')}"></label>`, async values => {
+    const inquiries = values.get('inquiries').trim();
+    const confirmed = values.get('confirmed').trim();
+    if (![inquiries, confirmed].every(value => /^[^\s/]+@[^\s/]+$/.test(value)) || inquiries === confirmed) {
+      throw new Error('Bitte gib zwei unterschiedliche Kalender-IDs ein.');
+    }
+    if (user !== account || !memberAdmin) return false;
+    try { await cloud.saveCalendarConfig({ inquiries, confirmed }); }
+    catch { throw new Error('Die Kalendereinstellungen konnten nicht gespeichert werden.'); }
+    message('Bandkalender gespeichert.');
+  });
+  dialog.dataset.area = 'gigs';
+}
+
+function refreshGigBoard() {
+  if (location.hash === '#gigs' && accessState === 'ready') renderGigBoard();
+}
+
+async function connectGigCalendar() {
+  if (calendarToken) return true;
+  if (calendarConnecting || !calendarConfig) return false;
+  const account = user;
+  calendarConnecting = true;
+  refreshGigBoard();
+  try {
+    const token = await cloud.authorizeCalendar();
+    if (user !== account) return false;
+    calendarToken = token;
+    return true;
+  } catch {
+    if (user === account) message('Google-Kalender konnte nicht verbunden werden. Bitte prüfe die Freigabe und versuche es erneut.');
+    return false;
+  } finally {
+    if (user === account) {
+      calendarConnecting = false;
+      refreshGigBoard();
+    }
+  }
+}
+
+async function syncGig(gigId) {
+  if (!calendarToken || !calendarConfig || calendarSyncs.has(gigId)) return;
+  const account = user;
+  const config = calendarConfig;
+  const lockToken = id();
+  const started = Date.now();
+  calendarSyncs.add(gigId);
+  refreshGigBoard();
+  let locked = false;
+  try {
+    const gig = await cloud.beginCalendarSync(gigId, lockToken);
+    if (gig === 'busy') {
+      message('Der Gig wird bereits mit Google-Kalender abgeglichen.');
+      return;
+    }
+    if (!gig) return;
+    locked = true;
+    const calendar = googleCalendar(calendarToken, () => {
+      if (user !== account || Date.now() - started > 75000) throw new Error('Calendar sync interrupted.');
+    });
+    await syncCalendarEvent(calendar, gig, config);
+    if (!await cloud.finishCalendarSync(gigId, lockToken, true)) throw new Error('Calendar sync lease lost.');
+    locked = false;
+    if (user === account) message('Google-Kalender abgeglichen.');
+  } catch (error) {
+    if (user === account) {
+      if (['unauthorized', 'forbidden'].includes(error.cause)) calendarToken = undefined;
+      message(error.cause === 'forbidden'
+        ? 'Kalenderabgleich ausstehend. Prüfe die Kalenderfreigaben und die Google Calendar API.'
+        : 'Kalenderabgleich ausstehend. Bitte verbinde den Kalender bei Bedarf erneut und versuche es noch einmal.');
+    }
+  } finally {
+    if (user === account) {
+      if (locked) await cloud.finishCalendarSync(gigId, lockToken, false).catch(() => {});
+      calendarSyncs.delete(gigId);
+      refreshGigBoard();
+    }
+  }
 }
 
 function editGig(existing) {
@@ -894,6 +1018,7 @@ function editGig(existing) {
     } catch {
       throw new Error('Der Gig konnte nicht gespeichert werden. Bitte versuche es erneut.');
     }
+    if (saved === 'calendar-busy') throw new Error('Der Kalenderabgleich läuft gerade. Bitte speichere danach erneut.');
     if (!saved) {
       if (!hosted) renderGigBoard();
       throw new Error('Der Gig wurde inzwischen geändert. Schließe das Formular und öffne die Karte erneut.');
@@ -902,6 +1027,9 @@ function editGig(existing) {
     if (gigFilter && gigFilter !== gig.status) gigFilter = '';
     render();
     message(existing ? 'Gig gespeichert.' : 'Gig-Anfrage angelegt.');
+    if (hosted && calendarToken && calendarConfig && (gig.date || existing?.calendarSyncedRevision !== undefined)) {
+      void syncGig(gigId);
+    }
   });
   dialog.dataset.area = 'gigs';
 }
@@ -1279,6 +1407,13 @@ app.addEventListener('click', event => {
   if (editActions.has(control.dataset.action) && !requireEditor()) return;
   switch (control.dataset.action) {
     case 'gig-retry': gigError = false; renderGigBoard(); break;
+    case 'gig-calendar-settings': editCalendarSettings(); break;
+    case 'gig-calendar-connect': void connectGigCalendar(); break;
+    case 'gig-calendar-sync': {
+      const gigId = control.closest('[data-gig-id]')?.dataset.gigId;
+      if (gigId) void connectGigCalendar().then(connected => { if (connected) return syncGig(gigId); });
+      break;
+    }
     case 'gig-new': editGig(); break;
     case 'gig-edit': {
       const gig = gigs?.find(item => item.id === control.closest('[data-gig-id]')?.dataset.gigId);

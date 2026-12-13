@@ -51,6 +51,14 @@ Der Workflow heißt **Firebase Hosting**. Seine Definition liegt im Repo unter [
 
 Der Ordner `public/` enthält die Web-App und wird öffentlich ausgeliefert. Banddaten liegen in Firestore und persönliche Lead-Sheets kommen später in eine Ablage mit eigenen Zugriffsrechten.
 
+## Bandkalender für Gigs verbinden
+
+1. Öffne in Google Kalender für **Törn On! Anfragen** und **Törn On! Gigs + Proben** jeweils **Einstellungen und Freigabe**. Kopiere unter **Kalender integrieren** die Kalender-ID. Gib den Google-Konten, die Gigs bearbeiten und abgleichen sollen, in beiden Kalendern die Berechtigung **Änderungen an Terminen vornehmen**.
+2. Öffne mit einem TO-Central-Adminkonto **Gigs → Kalendereinstellungen** und speichere beide IDs. Die Google Calendar API muss im Projekt `to-zentrale` aktiviert sein. Falls der OAuth-Zustimmungsbildschirm im Testmodus läuft, müssen die beteiligten Konten dort Zugriff haben. [Google Calendar API im Projekt](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com?project=to-zentrale) · [Google zur Calendar-Autorisierung](https://developers.google.com/workspace/calendar/api/auth)
+3. Nutze auf dem Gig-Board **Google-Kalender verbinden** und bestätige den Zugriff mit deinem freigeschalteten Google-Konto. Solange die Verbindung in der geöffneten App gültig ist, werden Änderungen beim Speichern abgeglichen. Bei einem getrennten Konto oder einem fehlgeschlagenen Abgleich bleibt die Karte gespeichert. Über **Kalender abgleichen** kann der Vorgang fortgesetzt werden.
+
+TO-Central behandelt das Gig-Datum als ganztägigen Termin und überträgt Name, Datum und Veranstaltungsort. Beim Abgleich nutzt die App eine Gig-Kennung, damit sie ihre eigenen Termine wiederfindet. Bereits manuell angelegte Termine werden dabei weder übernommen noch verändert. Der Zugriff läuft über die Google-Sitzung des bearbeitenden Mitglieds und erfordert keinen Server im Spark-Tarif. [Google zum browserbasierten OAuth-Zugriff](https://developers.google.com/identity/oauth2/web/guides/use-token-model)
+
 ## Gemeinsamen Bandplan freigeben
 
 1. Registriere in den Firebase-Projekteinstellungen eine Web-App, falls noch keine vorhanden ist. Aktiviere unter **Authentication → Sign-in method** den Anbieter **Google**. Prüfe unter **Authentication → Settings → Authorized domains**, dass die Hosting-Domain zugelassen ist.

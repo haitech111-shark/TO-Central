@@ -1,12 +1,14 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-app.js';
 import {
-  getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut,
+  getAuth, GoogleAuthProvider, onAuthStateChanged, reauthenticateWithPopup, signInWithPopup, signOut,
 } from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js';
 import {
-  collection, deleteDoc, doc, getDocFromServer, getDocsFromServer, getFirestore, onSnapshot,
+  collection, deleteDoc, deleteField, doc, getDocFromServer, getDocsFromServer, getFirestore, onSnapshot,
   runTransaction, serverTimestamp, setDoc, updateDoc,
 } from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js';
 import { readPlan } from './planner.mjs';
+import { needsCalendarSync } from './gig-calendar.mjs';
+import { calendarEventsScope } from './google-calendar.mjs';
 
 export async function connectPlan() {
   const response = await fetch('/__/firebase/init.json');
@@ -22,11 +24,24 @@ export async function connectPlan() {
   const reference = doc(database, 'plans', 'band');
   const editorReference = doc(database, 'plannerState', 'editor');
   const presence = collection(database, 'plannerPresence');
+  const calendarConfigReference = doc(database, 'gigSettings', 'calendars');
   const leaseMs = 90000;
   const fresh = record => record?.updatedAt?.toMillis() > Date.now() - leaseMs;
 
   return {
     observeUser: callback => onAuthStateChanged(auth, callback),
+    watchCalendarConfig: (callback, error) => onSnapshot(calendarConfigReference, { includeMetadataChanges: true }, snapshot => {
+      if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) callback(snapshot.data());
+    }, error),
+    saveCalendarConfig: config => setDoc(calendarConfigReference, config),
+    async authorizeCalendar() {
+      const provider = new GoogleAuthProvider();
+      provider.addScope(calendarEventsScope);
+      const result = await reauthenticateWithPopup(auth.currentUser, provider);
+      const token = GoogleAuthProvider.credentialFromResult(result)?.accessToken;
+      if (!token) throw new Error('Calendar authorization unavailable.');
+      return token;
+    },
     watchGigs: (callback, error) => onSnapshot(collection(database, 'gigs'), { includeMetadataChanges: true }, snapshot => {
       if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
       callback(snapshot.docs.map(record => ({ ...record.data(), id: record.id })));
@@ -34,8 +49,32 @@ export async function connectPlan() {
     saveGig: (id, gig, expectedRevision) => runTransaction(database, async transaction => {
       const reference = doc(database, 'gigs', id);
       const current = await transaction.get(reference);
-      if ((current.data()?.revision ?? 0) !== expectedRevision) return false;
-      transaction.set(reference, gig);
+      const data = current.data();
+      if ((data?.revision ?? 0) !== expectedRevision) return false;
+      if (fresh(data?.calendarSync)) return 'calendar-busy';
+      if (data) transaction.update(reference, gig);
+      else transaction.set(reference, gig);
+      return true;
+    }),
+    beginCalendarSync: (id, token) => runTransaction(database, async transaction => {
+      const reference = doc(database, 'gigs', id);
+      const gig = (await transaction.get(reference)).data();
+      if (!gig || !needsCalendarSync(gig)) return;
+      if (fresh(gig.calendarSync)) return 'busy';
+      transaction.update(reference, {
+        calendarSync: { token, uid: auth.currentUser.uid, updatedAt: serverTimestamp() },
+        calendarSyncedRevision: gig.calendarSyncedRevision ?? 0,
+      });
+      return { ...gig, id };
+    }),
+    finishCalendarSync: (id, token, success) => runTransaction(database, async transaction => {
+      const reference = doc(database, 'gigs', id);
+      const gig = (await transaction.get(reference)).data();
+      if (gig?.calendarSync?.token !== token || gig.calendarSync.uid !== auth.currentUser?.uid) return false;
+      transaction.update(reference, {
+        calendarSync: deleteField(),
+        ...(success ? { calendarSyncedRevision: gig.revision } : {}),
+      });
       return true;
     }),
     signIn: () => signInWithPopup(auth, new GoogleAuthProvider()),

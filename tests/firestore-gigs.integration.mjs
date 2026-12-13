@@ -16,18 +16,24 @@ function memberToken(uid, email) {
   })}.`;
 }
 
+function fields(values) {
+  return Object.fromEntries(Object.entries(values).map(([key, value]) => {
+    const field = typeof value === 'string' ? { stringValue: value }
+      : typeof value === 'boolean' ? { booleanValue: value }
+      : typeof value === 'object' ? { mapValue: { fields: fields(value) } }
+      : { integerValue: String(value) };
+    return [key, field];
+  }));
+}
+
 async function request(method, path, token, values, expected) {
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
   let body;
   if (values) {
     headers['Content-Type'] = 'application/json';
-    body = JSON.stringify({ fields: Object.fromEntries(Object.entries(values).map(([key, value]) => {
-      const field = typeof value === 'string' ? { stringValue: value }
-        : typeof value === 'boolean' ? { booleanValue: value } : { integerValue: String(value) };
-      return [key, field];
-    })) });
+    body = JSON.stringify(path === ':commit' ? values : { fields: fields(values) });
   }
-  const response = await fetch(`${root}/${path}`, { method, headers, body });
+  const response = await fetch(`${root}${path === ':commit' ? '' : '/'}${path}`, { method, headers, body });
   assert.equal(response.status, expected, `${method} ${path}: ${await response.text()}`);
 }
 
@@ -45,4 +51,28 @@ await request('GET', 'gigs/first', outsider, undefined, 403);
 await request('PATCH', 'gigs/second', outsider, gig, 403);
 await request('GET', 'gigs', undefined, undefined, 403);
 await request('DELETE', 'gigs/first', member, undefined, 403);
-console.log('Gig rules: allowed and denied reads and writes verified.');
+
+const admin = memberToken('test-admin', 'admin@example.test');
+const settings = { inquiries: 'inquiries@example.test', confirmed: 'confirmed@example.test' };
+await request('PATCH', 'members/test-admin', 'owner', { enabled: true, admin: true }, 200);
+await request('PATCH', 'gigSettings/calendars', member, settings, 403);
+await request('PATCH', 'gigSettings/calendars', admin, settings, 200);
+await request('GET', 'gigSettings/calendars', member, undefined, 200);
+await request('GET', 'gigSettings/calendars', outsider, undefined, 403);
+
+const sync = { token: '00000000-0000-4000-8000-000000000001', uid: 'test-member' };
+const documentName = `projects/${project}/databases/(default)/documents/gigs/first`;
+const lock = { writes: [{
+  update: { name: documentName, fields: fields({ calendarSync: sync, calendarSyncedRevision: 0 }) },
+  updateMask: { fieldPaths: ['calendarSync', 'calendarSyncedRevision'] },
+  updateTransforms: [{ fieldPath: 'calendarSync.updatedAt', setToServerValue: 'REQUEST_TIME' }],
+}] };
+await request('POST', ':commit', member, lock, 200);
+await request('POST', ':commit', member, lock, 403);
+await request('PATCH', 'gigs/first?updateMask.fieldPaths=revision', member, { revision: 3 }, 403);
+
+const finish = 'gigs/first?updateMask.fieldPaths=calendarSync&updateMask.fieldPaths=calendarSyncedRevision';
+await request('PATCH', finish, admin, { calendarSyncedRevision: 2 }, 403);
+await request('PATCH', finish, member, { calendarSyncedRevision: 2 }, 200);
+await request('PATCH', 'gigs/first?updateMask.fieldPaths=revision', member, { revision: 3 }, 200);
+console.log('Gig and calendar rules: membership, setup, sync locking and updates verified.');

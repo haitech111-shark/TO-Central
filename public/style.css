@@ -353,6 +353,7 @@ body[data-planner-mode="mobile"] { display: block; }
 .mobile-overview li { padding-block: .1rem; overflow-wrap: anywhere; }
 .gig-filter { display: grid; gap: .25rem; max-width: 17rem; margin-bottom: 1rem; font-weight: 650; }
 .gig-filter select { width: 100%; }
+.gig-calendar-controls { margin-bottom: 1rem; }
 .gig-board {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));

@@ -73,11 +73,24 @@ service cloud.firestore {
         && request.time - editor.updatedAt < duration.value(90, 's');
     }
 
+    match /gigSettings/calendars {
+      allow get: if bandMember();
+      allow create, update: if membershipAdmin()
+        && request.resource.data.keys().hasOnly(['inquiries', 'confirmed'])
+        && request.resource.data.inquiries is string && request.resource.data.inquiries.matches('[^ /]+@[^ /]+')
+        && request.resource.data.confirmed is string && request.resource.data.confirmed.matches('[^ /]+@[^ /]+')
+        && request.resource.data.inquiries.size() <= 254 && request.resource.data.confirmed.size() <= 254
+        && request.resource.data.inquiries != request.resource.data.confirmed;
+    }
+
     match /gigs/{id} {
+      function gigFields() {
+        return ['title', 'date', 'location', 'notes', 'status', 'revision'];
+      }
+
       function validGig() {
         let gig = request.resource.data;
-        return gig.keys().hasOnly(['title', 'date', 'location', 'notes', 'status', 'revision'])
-          && gig.title is string && gig.title.size() > 0 && gig.title.size() <= 120
+        return gig.title is string && gig.title.size() > 0 && gig.title.size() <= 120
           && gig.date is string && (gig.date == '' || gig.date.matches('[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}'))
           && gig.location is string && gig.location.size() <= 160
           && gig.notes is string && gig.notes.size() <= 2000
@@ -85,10 +98,34 @@ service cloud.firestore {
           && gig.revision is int;
       }
 
+      function locked() {
+        return 'calendarSync' in resource.data
+          && request.time - resource.data.calendarSync.updatedAt < duration.value(90, 's');
+      }
+
+      function startSync() {
+        let lock = request.resource.data.calendarSync;
+        return !locked() && lock.keys().hasOnly(['token', 'uid', 'updatedAt'])
+          && lock.uid == request.auth.uid && lock.token is string && lock.token.size() == 36
+          && lock.updatedAt == request.time
+          && request.resource.data.calendarSyncedRevision == resource.data.get('calendarSyncedRevision', 0);
+      }
+
+      function finishSync() {
+        return resource.data.calendarSync.uid == request.auth.uid
+          && !('calendarSync' in request.resource.data)
+          && request.resource.data.calendarSyncedRevision in [resource.data.calendarSyncedRevision, resource.data.revision];
+      }
+
       allow get, list: if bandMember();
-      allow create: if bandMember() && validGig() && request.resource.data.revision == 1
+      allow create: if bandMember() && validGig() && request.resource.data.keys().hasOnly(gigFields()) && request.resource.data.revision == 1
         && request.resource.data.status == 'inquiry';
-      allow update: if bandMember() && validGig() && request.resource.data.revision == resource.data.revision + 1;
+      allow update: if bandMember() && !locked() && validGig()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(gigFields())
+        && request.resource.data.revision == resource.data.revision + 1;
+      allow update: if bandMember()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['calendarSync', 'calendarSyncedRevision'])
+        && (('calendarSync' in request.resource.data && startSync()) || finishSync());
     }
 
     match /plans/band {
