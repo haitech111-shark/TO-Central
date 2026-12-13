@@ -1,11 +1,13 @@
 import { demo } from './demo.mjs';
 import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overviewColumns, collectionSets, saveCollection, addSet, removeSet, markingId, markings } from './planner.mjs';
 import { makeOverviewPdf } from './overview-pdf.mjs';
+import { gigStatuses, prepareGig } from './gigs.mjs';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
 const status = document.querySelector('#status');
 const storageKey = 'to-central-plan-v1';
+const gigStorageKey = 'to-central-gigs-v1';
 const plannerModeKey = 'to-central-planner-mode';
 const narrowScreen = matchMedia('(max-width: 580px), (max-width: 960px) and (hover: none) and (pointer: coarse)');
 let plannerModePreference;
@@ -54,6 +56,10 @@ let statusTimer;
 let cloud;
 let user;
 let stopWatching;
+let stopWatchingGigs;
+let gigs;
+let gigError = false;
+let gigFilter = '';
 let revision;
 let saving = false;
 let accessState = 'loading';
@@ -71,6 +77,16 @@ function message(text) {
   status.textContent = text;
   clearTimeout(statusTimer);
   statusTimer = setTimeout(() => { status.textContent = ''; }, 6000);
+}
+
+if (!hosted) {
+  try {
+    gigs = JSON.parse(localStorage.getItem(gigStorageKey) ?? '[]');
+    if (!Array.isArray(gigs)) throw new Error('Invalid local gig board.');
+  } catch {
+    gigs = [];
+    gigError = true;
+  }
 }
 
 try {
@@ -145,6 +161,11 @@ async function startHostedPlan() {
     cloud = await connectPlan();
     cloud.observeUser(account => {
       stopWatching?.();
+      stopWatchingGigs?.();
+      stopWatchingGigs = undefined;
+      gigs = undefined;
+      gigError = false;
+      gigFilter = '';
       stopPresence();
       if (dialog.open) dialog.close();
       user = account;
@@ -174,7 +195,7 @@ async function startHostedPlan() {
       }).catch(() => {});
       stopWatching = cloud.watch((next, nextRevision) => {
         if (user !== account || revision === nextRevision) return;
-        if (dialog.open && !saving) dialog.close();
+        if (dialog.open && !saving && dialog.dataset.area !== 'gigs') dialog.close();
         plan = next ?? emptySharedPlan;
         revision = nextRevision;
         if (undoRevision !== undefined && nextRevision > undoRevision) {
@@ -196,6 +217,9 @@ async function startHostedPlan() {
       }, error => {
         if (user !== account) return;
         if (dialog.open) dialog.close();
+        stopWatchingGigs?.();
+        stopWatchingGigs = undefined;
+        gigs = undefined;
         plan = emptySharedPlan;
         stopPresence();
         accessState = error.code === 'permission-denied' ? 'denied' : 'error';
@@ -404,6 +428,10 @@ function render() {
     renderMembers();
     return;
   }
+  if (page === 'gigs') {
+    renderGigBoard();
+    return;
+  }
   if (hosted && page === 'leadsheets') {
     app.innerHTML = '<header><div><h1>Lead-Sheets</h1><p class="subtle">Die PDF-Verwaltung ist derzeit im lokalen Planer verfügbar.</p></div></header>';
     return;
@@ -526,7 +554,7 @@ function renderMobileNavigation(nav, page, view) {
 }
 
 function renderMobileHome(visiblePages) {
-  const available = new Set(['planer', 'leadsheets', 'mitglieder']);
+  const available = new Set(['planer', 'leadsheets', 'mitglieder', 'gigs']);
   app.innerHTML = `<div class="mobile-screen">
     <header class="mobile-title"><div><h1>Menü</h1></div></header>
     <div class="mobile-home-grid">
@@ -780,7 +808,106 @@ window.visualViewport?.addEventListener('resize', updateDialogViewport);
 window.visualViewport?.addEventListener('scroll', updateDialogViewport);
 window.addEventListener('resize', updateDialogViewport);
 
+function renderGigBoard() {
+  if (hosted && !stopWatchingGigs && !gigError) {
+    const account = user;
+    stopWatchingGigs = cloud.watchGigs(records => {
+      if (user !== account) return;
+      gigs = records;
+      if (location.hash === '#gigs') renderGigBoard();
+    }, () => {
+      if (user !== account) return;
+      gigs = undefined;
+      stopWatchingGigs = undefined;
+      gigError = true;
+      if (dialog.dataset.area === 'gigs' && dialog.open) dialog.close();
+      if (location.hash === '#gigs') renderGigBoard();
+    });
+  }
+
+  const header = `<header class="mobile-title"><h1>Gigs</h1>${gigs && !gigError
+    ? button(plannerMode() === 'mobile' ? '+' : 'Neuer Gig', 'gig-new',
+      'class="primary gig-new" aria-label="Neuer Gig"') : ''}</header>`;
+  if (gigError || !gigs) {
+    app.innerHTML = `${header}<p role="status">${gigError
+      ? 'Das Gig-Board konnte nicht geladen werden.' : 'Das Gig-Board wird geladen.'}</p>
+      ${hosted && gigError ? button('Erneut versuchen', 'gig-retry') : ''}`;
+    return;
+  }
+
+  const dateFormat = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeZone: 'UTC' });
+  const dateLabel = value => {
+    const date = new Date(value + 'T00:00:00Z');
+    return value && Number.isFinite(date.getTime())
+      ? `<time datetime="${html(value)}">${dateFormat.format(date)}</time>` : 'Datum offen';
+  };
+  const ordered = [...gigs].sort((a, b) => (a.date || '9999-99-99').localeCompare(b.date || '9999-99-99')
+    || collator.compare(a.title, b.title));
+  const groups = Object.entries(gigStatuses).filter(([status]) => !gigFilter || gigFilter === status)
+    .map(([status, title]) => {
+      const cards = ordered.filter(gig => gig.status === status);
+      if (!cards.length) return '';
+      return `<section class="gig-group" data-gig-status="${status}">
+        <h2>${title} <span>${cards.length}</span></h2>
+        ${cards.map(gig => `<article class="gig-card" data-gig-id="${html(gig.id)}">
+          <h3>${html(gig.title)}</h3>
+          <p>${dateLabel(gig.date)}${gig.location ? ` · ${html(gig.location)}` : ''}</p>
+          ${gig.notes ? `<p class="gig-notes">${html(gig.notes)}</p>` : ''}
+          ${button('Bearbeiten', 'gig-edit', `aria-label="Gig bearbeiten: ${html(gig.title)}"`)}
+        </article>`).join('')}
+      </section>`;
+    }).join('');
+  app.innerHTML = `${header}<label class="gig-filter">Status filtern<select id="gig-filter">
+    <option value="">Alle Status</option>${Object.entries(gigStatuses).map(([status, title]) =>
+    `<option value="${status}"${status === gigFilter ? ' selected' : ''}>${title}</option>`).join('')}
+    </select></label>
+    <div class="gig-board">${groups || `<p>${gigs.length ? 'Für diesen Status gibt es keine Gigs.' : 'Hier erscheinen deine Gigs, sobald du die erste Anfrage erfasst hast.'}</p>`}</div>`;
+}
+
+function editGig(existing) {
+  const account = user;
+  const gigId = existing?.id ?? id();
+  form(existing ? 'Gig bearbeiten' : 'Neue Gig-Anfrage', `
+    <label>Name<input name="title" maxlength="120" required value="${html(existing?.title ?? '')}"></label>
+    <label>Datum (optional)<input name="date" type="date" min="1000-01-01" max="9999-12-31" value="${html(existing?.date ?? '')}"></label>
+    <label>Veranstaltungsort (optional)<input name="location" maxlength="160" value="${html(existing?.location ?? '')}"></label>
+    ${existing ? `<label>Status<select name="status">${Object.entries(gigStatuses).map(([status, title]) =>
+      `<option value="${status}"${status === existing.status ? ' selected' : ''}>${title}</option>`).join('')}</select></label>` : ''}
+    <label>Notizen (optional)<textarea name="notes" maxlength="2000" rows="4">${html(existing?.notes ?? '')}</textarea></label>`, async values => {
+    const { gig, error } = prepareGig(Object.fromEntries(values), existing);
+    if (error === 'date') throw new Error('Bitte gib ein gültiges Datum ein.');
+    if (error) throw new Error('Bitte prüfe Name, Status und Länge der Angaben.');
+    const expectedRevision = existing?.revision ?? 0;
+    if (hosted && (account !== user || accessState !== 'ready')) return false;
+
+    let saved;
+    try {
+      if (hosted) {
+        saved = await cloud.saveGig(gigId, gig, expectedRevision);
+      } else {
+        const current = JSON.parse(localStorage.getItem(gigStorageKey) ?? '[]');
+        saved = (current.find(item => item.id === gigId)?.revision ?? 0) === expectedRevision;
+        const next = saved ? [...current.filter(item => item.id !== gigId), { ...gig, id: gigId }] : current;
+        if (saved) localStorage.setItem(gigStorageKey, JSON.stringify(next));
+        gigs = next;
+      }
+    } catch {
+      throw new Error('Der Gig konnte nicht gespeichert werden. Bitte versuche es erneut.');
+    }
+    if (!saved) {
+      if (!hosted) renderGigBoard();
+      throw new Error('Der Gig wurde inzwischen geändert. Schließe das Formular und öffne die Karte erneut.');
+    }
+    if (account !== user) return false;
+    if (gigFilter && gigFilter !== gig.status) gigFilter = '';
+    render();
+    message(existing ? 'Gig gespeichert.' : 'Gig-Anfrage angelegt.');
+  });
+  dialog.dataset.area = 'gigs';
+}
+
 function form(title, fields, onSubmit, submitLabel = 'Speichern') {
+  delete dialog.dataset.area;
   dialog.setAttribute('aria-labelledby', 'dialog-title');
   dialog.innerHTML = `<form><h2 id="dialog-title">${title}</h2><div class="fields">${fields}</div><div class="actions">
     <button class="primary" type="submit">${submitLabel}</button><button type="button" data-close>Schließen</button>
@@ -792,7 +919,7 @@ function form(title, fields, onSubmit, submitLabel = 'Speichern') {
     const submit = event.submitter ?? element.querySelector('[type=submit]');
     submit.disabled = true;
     try {
-      if (await onSubmit(new FormData(element), event.submitter?.value) !== false) dialog.close();
+      if (await onSubmit(new FormData(element), event.submitter?.value) !== false && dialog.contains(element)) dialog.close();
     } catch (error) {
       element.querySelector('[role=alert]').textContent = error.message;
     } finally {
@@ -1151,6 +1278,13 @@ app.addEventListener('click', event => {
   control.closest('details.mobile-options')?.removeAttribute('open');
   if (editActions.has(control.dataset.action) && !requireEditor()) return;
   switch (control.dataset.action) {
+    case 'gig-retry': gigError = false; renderGigBoard(); break;
+    case 'gig-new': editGig(); break;
+    case 'gig-edit': {
+      const gig = gigs?.find(item => item.id === control.closest('[data-gig-id]')?.dataset.gigId);
+      if (gig) editGig(gig);
+      break;
+    }
     case 'claim-editor':
       if (editorUid !== user?.uid) {
         void presenceSession?.takeOver().catch(() => message('Die Bearbeitung konnte nicht übernommen werden.'));
@@ -1329,6 +1463,12 @@ app.addEventListener('drop', event => {
 });
 document.addEventListener('dragend', () => { dragged = undefined; stopSetScroll(); clearDrop(); });
 app.addEventListener('change', event => {
+  if (event.target.id === 'gig-filter') {
+    gigFilter = event.target.value;
+    renderGigBoard();
+    app.querySelector('#gig-filter')?.focus({ preventScroll: true });
+    return;
+  }
   if (event.target.id !== 'collection') return;
   const collectionId = event.target.value;
   const view = plannerMode() === 'mobile' ? new URLSearchParams(location.hash.split('?')[1]).get('view') : null;

@@ -20,7 +20,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Fachlogik testen
-        run: node --test tests/planner.test.mjs
+        run: node --test
       - name: App-Dateien versionieren
         run: |
           node --input-type=module <<'JS'

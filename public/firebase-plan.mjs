@@ -27,6 +27,17 @@ export async function connectPlan() {
 
   return {
     observeUser: callback => onAuthStateChanged(auth, callback),
+    watchGigs: (callback, error) => onSnapshot(collection(database, 'gigs'), { includeMetadataChanges: true }, snapshot => {
+      if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+      callback(snapshot.docs.map(record => ({ ...record.data(), id: record.id })));
+    }, error),
+    saveGig: (id, gig, expectedRevision) => runTransaction(database, async transaction => {
+      const reference = doc(database, 'gigs', id);
+      const current = await transaction.get(reference);
+      if ((current.data()?.revision ?? 0) !== expectedRevision) return false;
+      transaction.set(reference, gig);
+      return true;
+    }),
     signIn: () => signInWithPopup(auth, new GoogleAuthProvider()),
     signOut: () => signOut(auth),
     async readMemberProfile(uid) {

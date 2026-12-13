@@ -73,6 +73,24 @@ service cloud.firestore {
         && request.time - editor.updatedAt < duration.value(90, 's');
     }
 
+    match /gigs/{id} {
+      function validGig() {
+        let gig = request.resource.data;
+        return gig.keys().hasOnly(['title', 'date', 'location', 'notes', 'status', 'revision'])
+          && gig.title is string && gig.title.size() > 0 && gig.title.size() <= 120
+          && gig.date is string && (gig.date == '' || gig.date.matches('[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}'))
+          && gig.location is string && gig.location.size() <= 160
+          && gig.notes is string && gig.notes.size() <= 2000
+          && gig.status in ['inquiry', 'declined', 'accepted', 'confirmed', 'contracted', 'ready', 'followUp', 'completed']
+          && gig.revision is int;
+      }
+
+      allow get, list: if bandMember();
+      allow create: if bandMember() && validGig() && request.resource.data.revision == 1
+        && request.resource.data.status == 'inquiry';
+      allow update: if bandMember() && validGig() && request.resource.data.revision == resource.data.revision + 1;
+    }
+
     match /plans/band {
       function validPlan() {
         return request.resource.data.keys().hasOnly(['revision', 'plan'])

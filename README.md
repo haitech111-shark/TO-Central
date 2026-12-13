@@ -6,9 +6,9 @@ Die App ist für den Browser auf iPhone, iPad, Android, macOS und Windows gedach
 
 ## Stand und Dokumentation
 
-Auf Firebase ist der aktuelle Stand des Branches `main` veröffentlicht. Im lokalen Checkout steht der erste Setlisten-Planer bereit. Die übrigen Bereiche sind über Platzhalterseiten erreichbar. [Veröffentlichte App öffnen](https://to-zentrale.web.app/)
+Der Setlisten-Planer und das Gig-Board bieten eine Mobil- und eine Desktop-Ansicht. Der Bereich Lead-Sheets lässt sich lokal erproben. Weitere Bereiche sind über Platzhalterseiten erreichbar. [Veröffentlichte App öffnen](https://to-zentrale.web.app/)
 
-- [Idee und Funktionsumfang](Idee.md)
+- [Projektplanung und Funktionsstand](Idee.md)
 - [Infrastruktur und Deployment](Infrastruktur.md)
 - [Vorgaben für die Implementierung](AGENTS.md)
 
@@ -18,4 +18,6 @@ Starte im Repo `node serve.mjs` und öffne dann [den lokalen Planer](http://127.
 
 Für den Test mit der Bandliste importiere `local-data/setlist-2026.json` über **Import / Sicherung → Plan-Datei**. Die Datei enthält die Daten aus dem bereitgestellten PDF und liegt außerhalb des veröffentlichten Ordners. Der Import ersetzt den lokalen Plan. Die JSON-Sicherung enthält Songs und Sets. Die zugeordneten Lead-Sheet-Dateien werden separat im Browser gespeichert.
 
-Die fachlichen Tests laufen mit `node --test tests/planner.test.mjs`.
+Die fachlichen Tests für Setlisten und Gigs laufen mit `node --test`. Das lokale Gig-Board speichert Karten im aktuellen Browserprofil. In der gehosteten App werden die Karten separat vom Setlisten-Plan in Firestore gespeichert. Mitgliedskonten können Gigs gemeinsam pflegen. Die Bearbeitung des Setlisten-Plans behält ihre eigene Bearbeitungsfreigabe.
+
+Die Zugriffsregeln für Gigs lassen sich mit der Firebase CLI und Java 21 im lokalen Emulator prüfen. `firebase emulators:exec --project demo-to-central --only firestore "node tests/firestore-gigs.integration.mjs"`

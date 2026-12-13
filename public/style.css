@@ -351,6 +351,44 @@ body[data-planner-mode="mobile"] { display: block; }
 .mobile-overview .set-heading h2 { overflow-wrap: anywhere; }
 .mobile-overview ol { margin: .65rem 0; padding: 0 .8rem 0 2rem; }
 .mobile-overview li { padding-block: .1rem; overflow-wrap: anywhere; }
+.gig-filter { display: grid; gap: .25rem; max-width: 17rem; margin-bottom: 1rem; font-weight: 650; }
+.gig-filter select { width: 100%; }
+.gig-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+  align-items: start;
+  max-width: 94rem;
+  margin-inline: auto;
+}
+.gig-group {
+  --gig-color: #805509;
+  --gig-tint: #faf0d9;
+  display: grid;
+  gap: .55rem;
+  min-width: 0;
+  padding: .65rem;
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--gig-color);
+  border-radius: .85rem;
+  background: var(--gig-tint);
+}
+.gig-group[data-gig-status="declined"] { --gig-color: #863f49; --gig-tint: #f9e9eb; }
+.gig-group[data-gig-status="accepted"] { --gig-color: #345385; --gig-tint: #e8effb; }
+.gig-group[data-gig-status="confirmed"] { --gig-color: #5a4885; --gig-tint: #f0ebfb; }
+.gig-group[data-gig-status="contracted"] { --gig-color: #316068; --gig-tint: #e6f2f3; }
+.gig-group[data-gig-status="ready"] { --gig-color: #386739; --gig-tint: #edf4df; }
+.gig-group[data-gig-status="followUp"] { --gig-color: #85502c; --gig-tint: #f9eee5; }
+.gig-group[data-gig-status="completed"] { --gig-color: #145a3e; --gig-tint: #dcefe1; }
+.gig-group h2 { display: flex; justify-content: space-between; gap: .5rem; padding: .2rem .25rem; color: var(--gig-color); }
+.gig-card { display: grid; justify-items: start; gap: .4rem; padding: .75rem; border: 1px solid var(--line); border-radius: .65rem; background: #fff; overflow-wrap: anywhere; }
+.gig-card h3 { font-size: 1.05rem; }
+.gig-card p { color: var(--muted); font-size: .9rem; }
+.gig-card .gig-notes { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
+[data-gig-status="completed"] .gig-card { background: #f4fbf5; }
+[data-planner-mode="mobile"] .gig-board { grid-template-columns: minmax(0, 1fr); }
+[data-planner-mode="mobile"] .gig-new { min-width: 44px; padding: 0; border-radius: .9rem; font-size: 1.4rem; }
+[data-planner-mode="mobile"] .gig-filter { max-width: none; }
 @media (max-width: 580px) {
   [data-planner-mode="desktop"] main:has(.planner-sets) { overflow-x: auto; }
   [data-planner-mode="desktop"] .board:has(.planner-sets) { min-width: 48rem; }
