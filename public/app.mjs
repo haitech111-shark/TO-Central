@@ -580,7 +580,10 @@ function renderMobilePlanner(route, collections) {
         <h1>${selectingSongs ? 'Songs hinzufügen' : 'Repertoire'}</h1>
         ${selectingSongs ? `<p class="subtle">${html(set.title)} · ${mobileSongCount(set.entries.length)}</p>` : ''}
         </div>${selectingSongs ? `<a class="mobile-finish" href="${html(mobileRouteFor('set', set.id))}">Fertig</a>`
-          : mobileOptions([button('Neuer Song', 'song'), button('Markierungen bearbeiten', 'markings')])}
+          : `<div class="mobile-toolbar">
+            ${mobileOptions([button('Markierungen bearbeiten', 'markings')])}
+            ${button('+', 'song', 'class="mobile-icon-button primary" aria-label="Neuer Song"')}
+          </div>`}
       </header>
       <label class="mobile-search"><span class="mobile-search-icon" aria-hidden="true"></span>
         <input id="mobile-song-search" type="search" aria-label="Songs suchen" placeholder="Songs suchen" value="${html(mobileQuery)}">
