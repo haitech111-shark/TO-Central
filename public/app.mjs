@@ -6,6 +6,12 @@ const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
 const status = document.querySelector('#status');
 const storageKey = 'to-central-plan-v1';
+let installPrompt;
+window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault();
+  installPrompt = event;
+});
+window.addEventListener('appinstalled', () => { installPrompt = undefined; render(); });
 const hosted = !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 const emptySharedPlan = { version: 1, id: 'to-central-band', songs: [], sets: [] };
 const pages = { planer: 'Setlisten', leadsheets: 'Lead-Sheets', gigs: 'Gigs', booking: 'Booking', technik: 'Technik', promo: 'Promo', finanzen: 'Finanzen' };
@@ -111,6 +117,7 @@ function renderAccess() {
     ${accessState === 'denied' && user?.email ? `<p class="subtle">Angemeldet als ${html(user.email)}</p>` : ''}
     </div><div class="actions">
     ${user ? logoutButton() : cloud && accessState === 'signedOut' ? button('Mit Google anmelden', 'login', 'class="primary"') : ''}
+    ${accessState === 'signedOut' ? installButton() : ''}
     </div></header>`;
 }
 
@@ -190,6 +197,33 @@ function stopPresence() {
 
 function logoutButton() {
   return button('<span aria-hidden="true">⇥</span> Abmelden', 'logout', 'class="logout-button"');
+}
+
+function installButton() {
+  if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) return '';
+  return button('Zum Startbildschirm hinzufügen', 'install-app', 'class="logout-button"');
+}
+
+async function installApp() {
+  const prompt = installPrompt;
+  if (prompt) {
+    installPrompt = undefined;
+    try {
+      await prompt.prompt();
+      return;
+    } catch {
+      // Fall back to the browser's own install menu.
+    }
+  }
+  const appleMobile = /iPhone|iPad|iPod/i.test(navigator.userAgent)
+    || (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  const steps = appleMobile
+    ? '<ol><li>Öffne TO-Central direkt in Safari.</li><li>Tippe auf <strong>Teilen</strong>.</li><li>Wähle <strong>Zu Home-Bildschirm hinzufügen</strong>.</li><li>Aktiviere <strong>Als Web-App öffnen</strong>, falls Safari die Option zeigt, und tippe auf <strong>Hinzufügen</strong>.</li></ol>'
+    : '<p>Öffne das Browsermenü. Wähle dort <strong>App installieren</strong> oder <strong>Zum Startbildschirm hinzufügen</strong>, falls dein Browser die Option anbietet. Öffne TO-Central dafür direkt im Browser, wenn du den Link aus WhatsApp geöffnet hast.</p>';
+  const alternate = appleMobile && location.hostname === 'to-zentrale.web.app'
+    ? '<p>Falls die Google-Anmeldung auf dem iPhone Probleme macht, öffne zuerst die alternative Adresse in Safari und füge diese zum Home-Bildschirm hinzu. <a href="https://to-zentrale.firebaseapp.com/">Alternative Firebase-Adresse öffnen</a></p>' : '';
+  const instructions = form('Zum Startbildschirm hinzufügen', steps + alternate, () => true, 'OK');
+  instructions.querySelector('[data-close]').remove();
 }
 
 function renderPresence() {
@@ -321,7 +355,7 @@ function render() {
         ${key === page && selectedCollectionId === collection.id ? 'aria-current="page"' : ''}>${html(collection.title)}</a>`).join('')}
       </div></div>`;
   }).join('')
-    + (hosted ? logoutButton() : '');
+    + (hosted ? installButton() + logoutButton() : '');
   if (page === 'mitglieder') {
     renderMembers();
     return;
@@ -836,6 +870,10 @@ async function openExport() {
 
 document.addEventListener('click', event => {
   const action = event.target.closest('[data-action]')?.dataset.action;
+  if (action === 'install-app') {
+    void installApp();
+    return;
+  }
   if (action !== 'login' && action !== 'logout') return;
   const control = event.target.closest('[data-action]');
   control.disabled = true;
