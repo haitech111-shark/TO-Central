@@ -134,6 +134,7 @@ function renderAccess() {
     </div><div class="actions">
     ${user ? logoutButton() : cloud && accessState === 'signedOut' ? button('Mit Google anmelden', 'login', 'class="primary"') : ''}
     ${accessState === 'signedOut' ? installButton() : ''}
+    ${reloadButton()}
     </div></header>`;
 }
 
@@ -215,6 +216,10 @@ function stopPresence() {
 
 function logoutButton() {
   return button('<span aria-hidden="true">⇥</span> Abmelden', 'logout', 'class="logout-button"');
+}
+
+function reloadButton() {
+  return button('<span aria-hidden="true">↻</span> Neu laden', 'reload-app', 'class="logout-button"');
 }
 
 function installButton() {
@@ -375,7 +380,7 @@ function render() {
         ${key === page && selectedCollectionId === collection.id ? 'aria-current="page"' : ''}>${html(collection.title)}</a>`).join('')}
       </div></div>`;
   }).join('')
-    + (hosted ? installButton() + logoutButton() : '');
+    + (hosted ? installButton() : '') + reloadButton() + (hosted ? logoutButton() : '');
   if (page === 'mitglieder') {
     renderMembers();
     return;
@@ -914,6 +919,11 @@ async function openExport() {
 
 document.addEventListener('click', event => {
   const action = event.target.closest('[data-action]')?.dataset.action;
+  if (action === 'reload-app') {
+    if (saving) message('Der Bandplan wird noch gespeichert. Bitte warte kurz.');
+    else location.reload();
+    return;
+  }
   if (action === 'install-app') {
     void installApp();
     return;
