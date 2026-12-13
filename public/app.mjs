@@ -31,6 +31,8 @@ const collapsedSets = new Set();
 let boardOrder = [];
 let selectedCollectionId = '';
 let preview = false;
+let mobilePanel = 'sets';
+let mobileSetId;
 let dragged;
 let setScrollFrame;
 let setScrollSpeed = 0;
@@ -47,7 +49,7 @@ let memberList;
 let presenceSession;
 let onlineMembers = [];
 let editorUid;
-const editActions = new Set(['song', 'set', 'collection-new', 'collection-edit', 'position', 'move', 'undo', 'markings']);
+const editActions = new Set(['song', 'set', 'collection-new', 'collection-edit', 'position', 'move', 'undo', 'markings', 'mobile-add', 'mobile-up', 'mobile-down']);
 const sheets = new Map();
 
 function message(text) {
@@ -142,6 +144,8 @@ async function startHostedPlan() {
       collapsedSets.clear();
       query = '';
       preview = false;
+      mobilePanel = 'sets';
+      mobileSetId = undefined;
       accessState = account ? 'loading' : 'signedOut';
       render();
       if (!account) return;
@@ -296,6 +300,7 @@ function renderRepertoire() {
     .map(song => `<div class="song" draggable="true" data-song="${html(song.id)}">
       <span aria-hidden="true">⋮⋮</span>${songName(song)}
       <span class="actions">
+        ${button('Hinzufügen', 'mobile-add', `class="mobile-only" aria-label="Zu Set hinzufügen: ${html(song.title)}"`)}
         ${button('…', 'song', `class="mini" aria-label="Optionen für Song: ${html(song.title)}"`)}
       </span></div>`).join('') || '<p class="subtle">Keine passenden Songs.</p>';
 }
@@ -381,6 +386,8 @@ function render() {
   const songs = new Map(plan.songs.map(song => [song.id, song]));
   const visibleSets = activeSets();
   const collection = activeCollection();
+  const boardSets = setsOnBoard();
+  if (!boardSets.some(set => set.id === mobileSetId)) mobileSetId = boardSets[0]?.id;
   const overviewPositions = new Map(visibleSets.map((set, index) => [set.id, index + 1]));
   const renderSet = set => {
     const setId = html(set.id);
@@ -391,7 +398,7 @@ function render() {
         ${button(String(overviewPositions.get(set.id)), 'position', `class="mini" aria-label="Position in der Übersicht ändern: ${html(set.title)}"`)}
         ${preview ? '' : `
         ${button('…', 'set', `class="mini" aria-label="Set-Optionen: ${html(set.title)}"`)}
-        ${button(collapsed ? '+' : '−', 'collapse', `class="mini" aria-expanded="${!collapsed}" aria-label="Set ${collapsed ? 'ausklappen' : 'einklappen'}: ${html(set.title)}"`)}
+        ${button(collapsed ? '+' : '−', 'collapse', `class="mini desktop-only" aria-expanded="${!collapsed}" aria-label="Set ${collapsed ? 'ausklappen' : 'einklappen'}: ${html(set.title)}"`)}
         `}
       </span></div>`;
     if (preview) {
@@ -402,15 +409,20 @@ function render() {
       const song = songs.get(entry.songId);
       return `<div class="song" draggable="true" data-song="${html(song.id)}" data-entry="${html(entry.id)}" data-drop>
         <span class="position">${index + 1}</span>${songName(song)}
-        ${button('⋯', 'move', `class="mini" aria-label="Song verschieben oder entfernen: ${html(song.title)}"`)}</div>`;
+        <span class="actions mobile-song-actions">
+          ${button('↑', 'mobile-up', `class="mobile-only" aria-label="${html(song.title)} nach oben" ${index === 0 ? 'disabled' : ''}`)}
+          ${button('↓', 'mobile-down', `class="mobile-only" aria-label="${html(song.title)} nach unten" ${index === set.entries.length - 1 ? 'disabled' : ''}`)}
+          ${button('⋯', 'move', `class="mini" aria-label="Song verschieben oder entfernen: ${html(song.title)}"`)}
+        </span></div>`;
     }).join('');
-    return `<section class="set" data-set="${setId}">${heading}${collapsed
-      ? `<p class="drop-end" data-drop>${set.entries.length} Songs</p>`
-      : `${rows}<div class="drop-end" data-drop>Ans Ende ziehen</div>`}</section>`;
+    return `<section class="set${set.id === mobileSetId ? ' mobile-active-set' : ''}" data-set="${setId}">${heading}
+      ${collapsed ? `<p class="drop-end desktop-only" data-drop>${set.entries.length} Songs</p>` : ''}
+      <div${collapsed ? ' class="mobile-only"' : ''}>${rows}</div>
+      ${collapsed ? '' : '<div class="drop-end desktop-only" data-drop>Ans Ende ziehen</div>'}</section>`;
   };
   const setCards = preview
     ? overviewColumns(visibleSets).map(column => `<div class="overview-column">${column.map(renderSet).join('')}</div>`).join('')
-    : setsOnBoard().map(renderSet).join('');
+    : boardSets.map(renderSet).join('');
 
   app.innerHTML = `${hosted ? '<div id="planner-presence" aria-label="Angemeldete Bandmitglieder"></div>' : ''}
     <header><div><h1>${preview ? 'Setübersicht' : 'Setlisten planen'}</h1>
@@ -430,20 +442,28 @@ function render() {
       </select>
       ${preview ? '' : button('Neue Sammlung', 'collection-new') + (collection ? button('Sammlung bearbeiten', 'collection-edit') : '')}
     </div>
-    <div class="board">
-      ${preview ? '' : `<section class="panel"><div class="panel-heading"><h2>Repertoire</h2>${button('Neuer Song', 'song')}</div>
+    ${preview ? '' : `<div class="mobile-only mobile-tabs" role="group" aria-label="Planeransicht">
+      ${button('Sets', 'mobile-sets', `aria-pressed="${mobilePanel === 'sets'}"`)}
+      ${button('Repertoire', 'mobile-repertoire', `aria-pressed="${mobilePanel === 'repertoire'}"`)}
+    </div>`}
+    <div class="board${preview ? '' : ' mobile-panel-' + mobilePanel}">
+      ${preview ? '' : `<section class="panel planner-repertoire"><div class="panel-heading"><h2>Repertoire</h2>${button('Neuer Song', 'song')}</div>
         <input type="search" aria-label="Songs suchen" placeholder="Songs suchen" value="${html(query)}">
         <div class="actions sort-buttons" aria-label="Alphabetisch sortieren">
           ${button('A–Z', 'sort-asc', `aria-label="Alphabetisch aufsteigend" aria-pressed="${sortDirection === 1}"`)}
           ${button('Z–A', 'sort-desc', `aria-label="Alphabetisch absteigend" aria-pressed="${sortDirection === -1}"`)}
         </div>
         <div class="repertoire"></div></section>`}
-      <section class="${preview ? 'preview' : ''}">
+      <section class="${preview ? 'preview' : 'planner-sets'}">
         <div class="panel-heading"><h2>Sets</h2>${preview ? '' : button('Neues Set', 'set')}</div>
         <div class="legend" aria-label="Markierungen">
           ${markings(plan).map(item => `<span style="color:${item.color}">● ${html(item.label)}</span>`).join('')}
           ${preview ? '' : button('Markierungen bearbeiten', 'markings')}
         </div>
+        ${!preview && boardSets.length ? `<div class="mobile-only mobile-set-picker">
+          <label for="mobile-set">Set auswählen</label><select id="mobile-set">
+          ${boardSets.map(set => `<option value="${html(set.id)}"${set.id === mobileSetId ? ' selected' : ''}>${html(set.title)}</option>`).join('')}
+          </select></div>` : ''}
         <div class="sets">${setCards || '<p>Lege ein Set an, um Songs einzuordnen.</p>'}</div>
       </section>
     </div>`;
@@ -695,10 +715,18 @@ function moveSong(songId, sourceSetId, entryId) {
   const element = form(entryId ? 'Song verschieben' : 'Song hinzufügen', `
     <p>${html(song.title)}</p>
     <label>Ziel-Set<select name="target">${sets.map(set =>
-      `<option value="${html(set.id)}" ${set.id === sourceSetId ? 'selected' : ''}>${html(set.title)}</option>`).join('')}</select></label>
+      `<option value="${html(set.id)}" ${set.id === (sourceSetId ?? mobileSetId) ? 'selected' : ''}>${html(set.title)}</option>`).join('')}</select></label>
     <label>Position<select name="before"></select></label>
     ${entryId ? '<button type="button" id="remove-entry">Aus Set entfernen</button>' : ''}
-  `, values => change(placeSong(plan, { songId, sourceSetId, entryId, targetSetId: values.get('target'), beforeId: values.get('before'), newId: id() })),
+  `, async values => {
+    const targetSetId = values.get('target');
+    const saved = await change(placeSong(plan, { songId, sourceSetId, entryId, targetSetId, beforeId: values.get('before'), newId: id() }));
+    if (saved && !entryId) {
+      mobileSetId = targetSetId;
+      message('Song zum Set hinzugefügt.');
+    }
+    return saved;
+  },
   entryId ? 'Verschieben' : 'Hinzufügen');
   const target = element.elements.target;
   const updatePositions = () => {
@@ -941,6 +969,20 @@ app.addEventListener('click', event => {
       app.querySelector('[data-action=sort-desc]').setAttribute('aria-pressed', sortDirection === -1);
       break;
     case 'move': moveSong(row.dataset.song, set.id, row.dataset.entry); break;
+    case 'mobile-add': moveSong(row.dataset.song); break;
+    case 'mobile-sets':
+    case 'mobile-repertoire':
+      mobilePanel = control.dataset.action === 'mobile-sets' ? 'sets' : 'repertoire';
+      render();
+      app.querySelector(mobilePanel === 'sets' ? '#mobile-set' : '.planner-repertoire input[type=search]')?.focus();
+      break;
+    case 'mobile-up':
+    case 'mobile-down': {
+      const index = set.entries.findIndex(entry => entry.id === row.dataset.entry);
+      const beforeId = set.entries[index + (control.dataset.action === 'mobile-up' ? -1 : 2)]?.id;
+      void change(placeSong(plan, { sourceSetId: set.id, entryId: row.dataset.entry, targetSetId: set.id, beforeId }));
+      break;
+    }
   }
 });
 
@@ -1029,6 +1071,12 @@ app.addEventListener('drop', event => {
 });
 document.addEventListener('dragend', () => { dragged = undefined; stopSetScroll(); clearDrop(); });
 app.addEventListener('change', event => {
+  if (event.target.id === 'mobile-set') {
+    mobileSetId = event.target.value;
+    render();
+    app.querySelector('#mobile-set')?.focus();
+    return;
+  }
   if (event.target.id !== 'collection') return;
   const collectionId = event.target.value;
   location.hash = collectionId ? collectionRoute(collectionId) : 'planer';

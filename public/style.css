@@ -136,14 +136,28 @@ dialog input[type=file] { width: 100%; }
   .nav-group:has(.collection-nav) { flex-basis: 100%; }
   .collection-nav { display: flex; flex-wrap: wrap; }
 }
+.mobile-only { display: none; }
 @media (max-width: 580px) {
   .board { grid-template-columns: minmax(0, 1fr); }
+  #status { pointer-events: none; }
   .preview .sets { grid-template-columns: minmax(0, 1fr); }
-  .repertoire { max-height: 16rem; }
+  .mobile-only { display: revert; }
+  .desktop-only, .mobile-panel-sets .planner-repertoire, .mobile-panel-repertoire .planner-sets,
+  .planner-sets .set:not(.mobile-active-set) { display: none; }
+  .mobile-tabs { display: grid; grid-template-columns: repeat(2, 1fr); gap: .45rem; margin-bottom: .9rem; }
+  .mobile-tabs button[aria-pressed=true] { background: var(--accent); color: white; }
+  .mobile-set-picker { display: grid; gap: .3rem; margin: .75rem 0; }
+  .mobile-set-picker select { width: 100%; }
+  .planner-repertoire .repertoire { max-height: none; }
+  .planner-repertoire .song { grid-template-columns: minmax(0, 1fr) auto; }
+  .planner-repertoire .song > [aria-hidden=true] { display: none; }
+  .planner-repertoire .actions, .mobile-song-actions { flex-wrap: nowrap; gap: .25rem; }
+  .planner-repertoire .song button, .mobile-song-actions button { min-height: 44px; padding-inline: .5rem; }
+  .mobile-song-actions button { min-width: 44px; }
 }
 @media print {
   body { display: block; background: white; }
-  .sidebar, .actions, #status, .legend, #planner-presence { display: none; }
+  .sidebar, .actions, #status, .legend, #planner-presence, .mobile-tabs { display: none; }
   main { padding: 0; }
   .preview .sets { grid-template-columns: repeat(3, 1fr); }
   .song-name { print-color-adjust: exact; }
