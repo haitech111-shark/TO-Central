@@ -278,6 +278,17 @@ body[data-planner-mode="mobile"] { display: block; }
   box-shadow: 0 8px 26px #142a2129;
 }
 .mobile-option-list button { border-color: transparent; text-align: left; }
+.mobile-option-list a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: .35rem calc(.65rem + 1px);
+  border-radius: .4rem;
+  color: inherit;
+  font-weight: 650;
+  text-decoration: none;
+}
+.mobile-option-list a:hover { background: #f3f9f4; }
 .mobile-back, .mobile-finish {
   display: inline-flex;
   align-items: center;

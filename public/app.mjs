@@ -629,9 +629,11 @@ function renderMobilePlanner(route, collections) {
       </section>`).join('') || '<p>Diese Sammlung enthält noch keine Sets.</p>'}</div>`;
   } else {
     const undoEnabled = previous && (!hosted || (!saving && undoRevision === revision));
+    const overviewHref = html(mobileRouteFor('preview'));
     content = `<header class="mobile-title"><div><h1>Sets</h1><p class="subtle">${sets.length} ${sets.length === 1 ? 'Set' : 'Sets'}</p></div>
       <div class="mobile-toolbar">
         ${mobileOptions([
+          `<a href="${overviewHref}">Setübersicht öffnen</a>`,
           button('Neue Sammlung', 'collection-new'),
           ...(selectedCollectionId ? [button('Sammlung bearbeiten', 'collection-edit')] : []),
           button('Markierungen bearbeiten', 'markings'), button('Import / Sicherung', 'import'),
@@ -643,7 +645,7 @@ function renderMobilePlanner(route, collections) {
       <div class="mobile-list">${setsOnBoard().map(item => `<a class="mobile-row mobile-set-link" href="${html(mobileRouteFor('set', item.id))}">
         <span><strong>${html(item.title)}</strong><small>${mobileSongCount(item.entries.length)}</small></span><span aria-hidden="true">›</span>
       </a>`).join('') || '<p class="mobile-empty">Diese Sammlung enthält noch keine Sets.</p>'}</div>
-      <a class="mobile-finish mobile-preview-link" href="${html(mobileRouteFor('preview'))}">Setübersicht öffnen</a>`;
+      <a class="mobile-finish mobile-preview-link" href="${overviewHref}">Setübersicht öffnen</a>`;
   }
   app.innerHTML = `<div class="mobile-screen">${mobilePresence()}${content}</div>`;
   if (searching) renderMobileSongs();
