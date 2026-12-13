@@ -746,6 +746,32 @@ function renderLeadRepertoire() {
     || '<p class="subtle">Keine passenden Songs.</p>';
 }
 
+let dialogViewportFrame;
+
+function updateDialogViewport() {
+  if (!dialog.open || plannerMode() !== 'mobile' || !window.visualViewport) return;
+  cancelAnimationFrame(dialogViewportFrame);
+  dialogViewportFrame = requestAnimationFrame(() => {
+    if (!dialog.open || plannerMode() !== 'mobile') return;
+    const { height, offsetTop } = window.visualViewport;
+    const bottom = Math.max(0, window.innerHeight - height - offsetTop);
+    dialog.style.setProperty('--dialog-bottom', `${bottom}px`);
+    dialog.style.setProperty('--dialog-visible-height', `${height}px`);
+
+    const fields = dialog.querySelector('.fields');
+    const focused = document.activeElement;
+    if (!fields.contains(focused)) return;
+    const area = fields.getBoundingClientRect();
+    const field = focused.getBoundingClientRect();
+    if (field.top < area.top || field.height > area.height) fields.scrollTop += field.top - area.top;
+    else if (field.bottom > area.bottom) fields.scrollTop += field.bottom - area.bottom;
+  });
+}
+
+window.visualViewport?.addEventListener('resize', updateDialogViewport);
+window.visualViewport?.addEventListener('scroll', updateDialogViewport);
+window.addEventListener('resize', updateDialogViewport);
+
 function form(title, fields, onSubmit, submitLabel = 'Speichern') {
   dialog.setAttribute('aria-labelledby', 'dialog-title');
   dialog.innerHTML = `<form><h2 id="dialog-title">${title}</h2><div class="fields">${fields}</div><div class="actions">
@@ -766,12 +792,13 @@ function form(title, fields, onSubmit, submitLabel = 'Speichern') {
     }
   };
   if (!dialog.open) dialog.showModal();
+  updateDialogViewport();
   return element;
 }
 
 function editSong(song) {
   const sets = activeSets();
-  const canAdd = Boolean(song && sets.length);
+  const showAssignment = song && plannerMode() === 'desktop';
   const element = form(song ? 'Song bearbeiten' : 'Neuer Song', `
     <fieldset><legend>Song bearbeiten</legend>
     <label>Titel<input name="title" required maxlength="200" value="${html(song?.title ?? '')}"></label>
@@ -779,8 +806,8 @@ function editSong(song) {
     <label>Markierung<select name="marking">${markings(plan).map(item =>
       `<option value="${item.id}" ${item.id === markingId(song) ? 'selected' : ''}>${html(item.label)} (${item.name})</option>`).join('')}</select></label>
     </fieldset>
-    ${song ? `<fieldset id="song-assignment"><legend>Set zuordnen</legend>
-      ${canAdd ? `<label>Set<select name="target">${sets.map(set =>
+    ${showAssignment ? `<fieldset id="song-assignment"><legend>Set zuordnen</legend>
+      ${sets.length ? `<label>Set<select name="target">${sets.map(set =>
         `<option value="${html(set.id)}">${html(set.title)}</option>`).join('')}</select></label>
       <button type="submit" value="assign" formnovalidate>Zu Set hinzufügen</button>` : '<p>Lege zuerst ein Set an.</p>'}
     </fieldset>` : ''}
@@ -801,7 +828,7 @@ function editSong(song) {
       return false;
     }
   });
-  if (song) {
+  if (showAssignment) {
     const assignment = element.querySelector('#song-assignment');
     const save = element.querySelector('.actions [type=submit]');
     assignment.before(save);

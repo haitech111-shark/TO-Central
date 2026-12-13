@@ -159,14 +159,18 @@ body[data-planner-mode="mobile"] { display: block; }
 [data-planner-mode="mobile"] .panel .song > button { justify-self: start; }
 [data-planner-mode="mobile"] dialog {
   position: fixed;
-  inset: auto 0 0;
+  inset: auto 0 var(--dialog-bottom, 0px);
   margin: 0 auto;
   max-width: min(100%, 38rem);
   max-height: 88vh;
-  max-height: min(88dvh, 100dvh - env(safe-area-inset-top));
+  max-height: min(88dvh, var(--dialog-visible-height, 100dvh) - max(.35rem, env(safe-area-inset-top)));
   border-radius: 1.35rem 1.35rem 0 0;
   padding: 1.15rem 1rem max(1rem, env(safe-area-inset-bottom));
 }
+[data-planner-mode="mobile"] dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+[data-planner-mode="mobile"] dialog form { min-height: 0; grid-template-rows: auto minmax(0, 1fr) auto auto; }
+[data-planner-mode="mobile"] dialog .fields { overflow: auto; overscroll-behavior: contain; padding: .2rem; }
+[data-planner-mode="mobile"] dialog [role="alert"]:empty { display: none; }
 [data-planner-mode="mobile"] dialog fieldset { min-width: 0; }
 [data-planner-mode="mobile"] dialog .actions { justify-content: flex-end; }
 [data-planner-mode="mobile"] #status {
