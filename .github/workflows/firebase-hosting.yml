@@ -21,6 +21,21 @@ jobs:
           persist-credentials: false
       - name: Fachlogik testen
         run: node --test tests/planner.test.mjs
+      - name: App-Dateien versionieren
+        run: |
+          node --input-type=module <<'JS'
+          import { readdir, readFile, writeFile } from 'node:fs/promises';
+          const revision = process.env.GITHUB_SHA;
+          if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error('Missing Git revision.');
+          for (const name of await readdir('public')) {
+            if (!/\.(html|mjs)$/.test(name)) continue;
+            const file = 'public/' + name;
+            const source = await readFile(file, 'utf8');
+            const versioned = source.replace(/(["'])(\.\/[\w-]+\.(?:mjs|css))\1/g,
+              (_, quote, url) => quote + url + '?v=' + revision + quote);
+            if (versioned !== source) await writeFile(file, versioned);
+          }
+          JS
       - name: Firebase-Projekt prüfen
         env:
           FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
