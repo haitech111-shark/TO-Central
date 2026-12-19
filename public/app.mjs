@@ -645,7 +645,7 @@ function renderMobilePlanner(route, collections) {
         ${set.entries.map((entry, index) => {
           const song = songs.get(entry.songId);
           const title = html(song.title);
-          return `<div class="mobile-row mobile-track" data-song="${html(song.id)}" data-entry="${html(entry.id)}">
+          return `<div class="mobile-row mobile-track" draggable="true" data-drop data-song="${html(song.id)}" data-entry="${html(entry.id)}">
             <span class="position">${index + 1}</span>${songName(song)}
             <span class="mobile-toolbar">${mobileReordering
               ? button('↑', 'mobile-up', `class="mobile-icon-button" aria-label="${title} nach oben" ${index === 0 ? 'disabled' : ''}`)
@@ -653,6 +653,7 @@ function renderMobilePlanner(route, collections) {
               : button('…', 'move', `class="mobile-icon-button" aria-label="Song verschieben oder entfernen: ${title}"`)}</span>
           </div>`;
         }).join('') || '<p class="mobile-empty">In diesem Set sind noch keine Songs.</p>'}
+        <div class="drop-end" data-drop>Ans Ende ziehen</div>
       </div></div>`;
   } else if (view === 'preview') {
     const songs = new Map(plan.songs.map(song => [song.id, song]));
@@ -1550,78 +1551,6 @@ document.addEventListener('dragleave', event => {
     || event.clientX >= window.innerWidth || event.clientY >= window.innerHeight)) stopSetScroll();
 });
 window.addEventListener('blur', stopSetScroll);
-
-let mobileDrag;
-
-function updateMobileDrop() {
-  if (!mobileDrag) return;
-  const { row, list, y } = mobileDrag;
-  if (!row.isConnected) return;
-  const before = [...list.querySelectorAll('.mobile-track')].find(item => {
-    const bounds = item.getBoundingClientRect();
-    return item !== row && y < bounds.top + bounds.height / 2;
-  });
-  list.querySelector('.mobile-drop-before')?.classList.remove('mobile-drop-before');
-  list.classList.toggle('mobile-drop-end', !before);
-  before?.classList.add('mobile-drop-before');
-  mobileDrag.before = before?.dataset.entry;
-  const edge = 100;
-  if (mobileDrag.moved && y < edge) window.scrollBy(0, -8);
-  else if (mobileDrag.moved && y > innerHeight - edge) window.scrollBy(0, 8);
-  mobileDrag.frame = requestAnimationFrame(updateMobileDrop);
-}
-
-app.addEventListener('touchstart', event => {
-  const row = event.target.closest('.mobile-track');
-  if (!row || event.target.closest('button') || event.touches.length !== 1 || mobileDrag) return;
-  const touch = event.touches[0];
-  mobileDrag = { row, list: row.parentElement, x: touch.clientX, y: touch.clientY, pointer: touch.identifier };
-  mobileDrag.timer = setTimeout(() => {
-    if (!mobileDrag || !row.isConnected || !requireEditor()) { mobileDrag = undefined; return; }
-    mobileDrag.active = true;
-    row.classList.add('mobile-dragging');
-    updateMobileDrop();
-  }, 500);
-}, { passive: true });
-
-app.addEventListener('touchmove', event => {
-  if (!mobileDrag) return;
-  const touch = [...event.touches].find(item => item.identifier === mobileDrag.pointer);
-  if (!touch) return;
-  if (!mobileDrag.active) {
-    if (Math.hypot(touch.clientX - mobileDrag.x, touch.clientY - mobileDrag.y) > 10) {
-      clearTimeout(mobileDrag.timer);
-      mobileDrag = undefined;
-    }
-    return;
-  }
-  if (event.cancelable) event.preventDefault();
-  if (Math.abs(touch.clientY - mobileDrag.y) > 0) mobileDrag.moved = true;
-  mobileDrag.y = touch.clientY;
-}, { passive: false });
-
-function finishMobileDrag(event) {
-  if (!mobileDrag || ![...event.changedTouches].some(touch => touch.identifier === mobileDrag.pointer)) return;
-  const { row, list, before, frame, timer, active, moved } = mobileDrag;
-  mobileDrag = undefined;
-  clearTimeout(timer);
-  if (!active) return;
-  cancelAnimationFrame(frame);
-  row.classList.remove('mobile-dragging');
-  list.classList.remove('mobile-drop-end');
-  list.querySelector('.mobile-drop-before')?.classList.remove('mobile-drop-before');
-  if (event.type !== 'touchend' || !row.isConnected) return;
-  if (event.cancelable) event.preventDefault();
-  if (!moved) return;
-  const setId = row.closest('[data-set]').dataset.set;
-  void change(placeSong(plan, { sourceSetId: setId, entryId: row.dataset.entry, targetSetId: setId, beforeId: before }));
-}
-
-app.addEventListener('touchend', finishMobileDrag, { passive: false });
-app.addEventListener('touchcancel', finishMobileDrag);
-app.addEventListener('contextmenu', event => {
-  if (event.target.closest('.mobile-track')) event.preventDefault();
-});
 
 app.addEventListener('dragstart', event => {
   const handle = event.target.closest('[data-set-handle]');

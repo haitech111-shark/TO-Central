@@ -335,10 +335,7 @@ body[data-planner-mode="mobile"] { display: block; }
 .mobile-row + .mobile-row { border-top: 1px solid var(--line); }
 .mobile-row small { display: block; margin-top: .15rem; color: var(--muted); font-size: .82rem; }
 .mobile-track { grid-template-columns: auto minmax(0, 1fr) auto; }
-.mobile-track { user-select: none; -webkit-touch-callout: none; }
-.mobile-dragging { opacity: .5; }
-.mobile-drop-before { box-shadow: inset 0 3px var(--accent); }
-.mobile-drop-end { box-shadow: inset 0 -3px var(--accent); }
+.mobile-track[draggable=true] { cursor: grab; }
 .mobile-set-link { color: inherit; text-decoration: none; }
 .mobile-set-link > span:last-child { color: var(--accent); font-size: 1.6rem; padding-inline: .3rem; }
 .mobile-add { background: #e7f2e8; border-color: #c6dbcb; }
