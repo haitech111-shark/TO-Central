@@ -87,4 +87,17 @@ const finish = 'gigs/first?updateMask.fieldPaths=calendarSync&updateMask.fieldPa
 await request('PATCH', finish, admin, { calendarSyncedRevision: 2 }, 403);
 await request('PATCH', finish, member, { calendarSyncedRevision: 2 }, 200);
 await request('PATCH', 'gigs/first?updateMask.fieldPaths=revision', member, { revision: 3 }, 200);
+
+const matrix = { writes: [{ update: { name: `projects/${project}/databases/(default)/documents/appSettings/areaAccess`, fields: {
+  member: { arrayValue: { values: [] } }, organization: { arrayValue: { values: [{ stringValue: 'booking' }] } },
+} } }] };
+await request('POST', ':commit', member, matrix, 403);
+await request('POST', ':commit', admin, matrix, 200);
+await request('GET', 'gigs/first', member, undefined, 403);
+await request('GET', 'gigs/first', admin, undefined, 200);
+await request('PATCH', 'memberEmails/orga@example.test', admin, { enabled: true, role: 'organization' }, 200);
+await request('GET', 'gigs/first', organization, undefined, 200);
+await request('GET', 'plans/band', organization, undefined, 403);
+await request('GET', 'appSettings/areaAccess', member, undefined, 200);
+await request('GET', 'appSettings/areaAccess', outsider, undefined, 403);
 console.log('Gig and calendar rules: membership, setup, sync locking and updates verified.');

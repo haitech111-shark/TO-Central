@@ -36,6 +36,33 @@ service cloud.firestore {
         || (request.auth.token.email_verified == true && request.auth.token.email is string && emailMember()));
     }
 
+    function accessSettings() {
+      return /databases/$(database)/documents/appSettings/areaAccess;
+    }
+
+    function role() {
+      return verifiedEmail() && emailMember() ? get(emailPath()).data.get('role', 'member') : 'member';
+    }
+
+    function areaAllowed(area) {
+      return bandMember() && (membershipAdmin() || (exists(accessSettings())
+        ? area in get(accessSettings()).data[role()]
+        : role() == 'organization' || area in ['planer', 'leadsheets', 'gigs', 'technik', 'promo']));
+    }
+
+    function gigAccess() {
+      return areaAllowed('gigs') || areaAllowed('booking');
+    }
+
+    match /appSettings/areaAccess {
+      function validAreas(areas) {
+        return areas is list && areas.size() <= 7 && areas.hasOnly(['planer', 'leadsheets', 'gigs', 'booking', 'technik', 'promo', 'finanzen']);
+      }
+      allow get: if bandMember();
+      allow create, update: if membershipAdmin() && request.resource.data.keys().hasOnly(['member', 'organization'])
+        && validAreas(request.resource.data.member) && validAreas(request.resource.data.organization);
+    }
+
     match /members/{uid} {
       allow get: if googleUser() && request.auth.uid == uid;
       allow update: if membershipAdmin() && request.auth.uid == uid
@@ -57,8 +84,8 @@ service cloud.firestore {
     }
 
     match /plannerPresence/{uid} {
-      allow read: if bandMember();
-      allow create, update: if bandMember() && request.auth.uid == uid
+      allow read: if areaAllowed('planer');
+      allow create, update: if areaAllowed('planer') && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['alias', 'updatedAt'])
         && request.resource.data.alias is string
         && request.resource.data.alias.size() > 0 && request.resource.data.alias.size() <= 60
@@ -67,8 +94,8 @@ service cloud.firestore {
     }
 
     match /plannerState/editor {
-      allow get: if bandMember();
-      allow create, update: if bandMember()
+      allow get: if areaAllowed('planer');
+      allow create, update: if areaAllowed('planer')
         && request.resource.data.keys().hasOnly(['uid', 'updatedAt'])
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.updatedAt == request.time;
@@ -82,7 +109,7 @@ service cloud.firestore {
     }
 
     match /gigSettings/calendars {
-      allow get: if bandMember();
+      allow get: if gigAccess();
       allow create, update: if membershipAdmin()
         && request.resource.data.keys().hasOnly(['inquiries', 'confirmed'])
         && request.resource.data.inquiries is string && request.resource.data.inquiries.matches('[^ /]+@[^ /]+')
@@ -125,13 +152,13 @@ service cloud.firestore {
           && request.resource.data.calendarSyncedRevision in [resource.data.calendarSyncedRevision, resource.data.revision];
       }
 
-      allow get, list: if bandMember();
-      allow create: if bandMember() && validGig() && request.resource.data.keys().hasOnly(gigFields()) && request.resource.data.revision == 1
+      allow get, list: if gigAccess();
+      allow create: if gigAccess() && validGig() && request.resource.data.keys().hasOnly(gigFields()) && request.resource.data.revision == 1
         && request.resource.data.status == 'inquiry';
-      allow update: if bandMember() && !locked() && validGig()
+      allow update: if gigAccess() && !locked() && validGig()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(gigFields())
         && request.resource.data.revision == resource.data.revision + 1;
-      allow update: if bandMember()
+      allow update: if gigAccess()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['calendarSync', 'calendarSyncedRevision'])
         && (('calendarSync' in request.resource.data && startSync()) || finishSync());
     }
@@ -144,9 +171,9 @@ service cloud.firestore {
           && request.resource.data.revision is int;
       }
 
-      allow get: if bandMember();
-      allow create: if bandMember() && currentEditor() && validPlan() && request.resource.data.revision == 1;
-      allow update: if bandMember() && currentEditor() && validPlan()
+      allow get: if areaAllowed('planer');
+      allow create: if areaAllowed('planer') && currentEditor() && validPlan() && request.resource.data.revision == 1;
+      allow update: if areaAllowed('planer') && currentEditor() && validPlan()
         && request.resource.data.revision == resource.data.revision + 1;
     }
   }

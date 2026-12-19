@@ -355,6 +355,11 @@ body[data-planner-mode="mobile"] { display: block; }
 .gig-filter { display: grid; gap: .25rem; max-width: 17rem; margin-bottom: 1rem; font-weight: 650; }
 .gig-filter select { width: 100%; }
 .gig-calendar-controls { margin-bottom: 1rem; }
+.access-matrix-scroll { overflow-x: auto; }
+.access-matrix { border-collapse: collapse; width: 100%; font-size: .9rem; }
+.access-matrix th, .access-matrix td { padding: .5rem .3rem; text-align: center; border-bottom: 1px solid var(--line); }
+.access-matrix th:first-child { text-align: left; }
+.access-matrix input[type=checkbox] { width: 1.3rem; height: 1.3rem; accent-color: var(--accent); }
 .gig-board {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));

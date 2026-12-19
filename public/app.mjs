@@ -4,6 +4,7 @@ import { makeOverviewPdf } from './overview-pdf.mjs';
 import { gigStatuses, prepareGig } from './gigs.mjs';
 import { needsCalendarSync, syncCalendarEvent } from './gig-calendar.mjs';
 import { googleCalendar } from './google-calendar.mjs';
+import { areaNames, defaultAccess, canAccessArea } from './access.mjs';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -32,7 +33,7 @@ window.addEventListener('beforeinstallprompt', event => {
 window.addEventListener('appinstalled', () => { installPrompt = undefined; render(); });
 const hosted = !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
 const emptySharedPlan = { version: 1, id: 'to-central-band', songs: [], sets: [] };
-const pages = { planer: 'Setlisten', leadsheets: 'Lead-Sheets', gigs: 'Gigs', booking: 'Booking', technik: 'Technik', promo: 'Promo', finanzen: 'Finanzen' };
+const pages = areaNames;
 const abbreviations = { Default: 'D', Guitar: 'G', Bass: 'B', Drums: 'Dr', Vocal: 'V', Keys: 'K' };
 const html = value => String(value).replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -72,6 +73,9 @@ let saving = false;
 let accessState = 'loading';
 let memberAdmin = false;
 let memberOrganization = false;
+let accessMatrix;
+let planReady = !hosted;
+let currentPage;
 let ownAlias = '';
 let memberList;
 let presenceSession;
@@ -169,6 +173,7 @@ async function startHostedPlan() {
     cloud = await connectPlan();
     cloud.observeUser(account => {
       stopWatching?.();
+      stopWatching = undefined;
       stopWatchingGigs?.();
       stopWatchingGigs = undefined;
       stopCalendar();
@@ -180,6 +185,8 @@ async function startHostedPlan() {
       user = account;
       memberAdmin = false;
       memberOrganization = false;
+      accessMatrix = undefined;
+      planReady = false;
       ownAlias = '';
       memberList = undefined;
       plan = emptySharedPlan;
@@ -196,15 +203,38 @@ async function startHostedPlan() {
       accessState = account ? 'loading' : 'signedOut';
       render();
       if (!account) return;
-      void cloud.readMemberProfile(account.uid).then(profile => {
+      void cloud.readMemberProfile(account.uid).then(async profile => {
+        if (user !== account) return;
+        if (!profile.enabled) { accessState = 'denied'; render(); return; }
+        const matrix = await cloud.readAccessMatrix();
         if (user !== account) return;
         memberAdmin = profile.admin;
         memberOrganization = profile.organization;
         ownAlias = profile.alias;
+        accessMatrix = matrix;
+        accessState = 'ready';
         if (memberAdmin && location.hash === '#mitglieder') void refreshMembers();
-        else render();
-      }).catch(() => {});
-      stopWatching = cloud.watch((next, nextRevision) => {
+        render();
+        if (areaAvailable('planer')) startPlanWatching(account);
+      }).catch(error => {
+        if (user !== account) return;
+        accessState = error.code === 'permission-denied' ? 'denied' : 'error';
+        render();
+      });
+    });
+  } catch {
+    accessState = 'error';
+    render();
+  }
+}
+
+function areaAvailable(area) {
+  const role = memberAdmin ? 'admin' : memberOrganization ? 'organization' : 'member';
+  return !hosted || canAccessArea(accessMatrix, role, area);
+}
+
+function startPlanWatching(account) {
+  stopWatching = cloud.watch((next, nextRevision) => {
         if (user !== account || revision === nextRevision) return;
         if (dialog.open && !saving && dialog.dataset.area !== 'gigs') dialog.close();
         plan = next ?? emptySharedPlan;
@@ -213,7 +243,7 @@ async function startHostedPlan() {
           previous = undefined;
           undoRevision = undefined;
         }
-        accessState = 'ready';
+        planReady = true;
         render();
         if (!presenceSession) {
           presenceSession = cloud.startPresence(account, (members, editor) => {
@@ -228,20 +258,12 @@ async function startHostedPlan() {
       }, error => {
         if (user !== account) return;
         if (dialog.open) dialog.close();
-        stopWatchingGigs?.();
-        stopWatchingGigs = undefined;
-        stopCalendar();
-        gigs = undefined;
         plan = emptySharedPlan;
         stopPresence();
-        accessState = error.code === 'permission-denied' ? 'denied' : 'error';
+        planReady = false;
+        message('Der Setlisten-Plan konnte nicht geladen werden.');
         render();
       });
-    });
-  } catch {
-    accessState = 'error';
-    render();
-  }
 }
 
 function stopPresence() {
@@ -401,10 +423,12 @@ function render() {
   const [route, parameters] = location.hash.slice(1).split('?', 2);
   const mobileRoute = new URLSearchParams(parameters);
   const visiblePages = Object.fromEntries(Object.entries(pages).filter(([page]) =>
-    !hosted || memberOrganization || !['booking', 'finanzen'].includes(page)));
+    areaAvailable(page)));
   if (memberAdmin) visiblePages.mitglieder = 'Mitglieder verwalten';
+  const fallback = areaAvailable('planer') ? 'planer' : Object.keys(visiblePages)[0];
   const page = mobile && (route === 'home' || !route) ? 'home'
-    : Object.hasOwn(visiblePages, route) ? route : 'planer';
+    : Object.hasOwn(visiblePages, route) ? route : fallback;
+  currentPage = page;
   const collections = plan.collections ?? [];
   if (page === 'planer') {
     const nextCollectionId = collections.find(collection => route === collectionRoute(collection.id))?.id ?? '';
@@ -432,17 +456,19 @@ function render() {
       return;
     }
     if (page === 'planer') {
+      if (!planReady) { app.innerHTML = '<p>Setlisten werden geladen oder sind derzeit nicht verfügbar.</p>'; return; }
       const focusedSearch = document.activeElement?.id === 'mobile-song-search';
       renderMobilePlanner(mobileRoute, collections);
       if (focusedSearch) app.querySelector('#mobile-song-search')?.focus({ preventScroll: true });
       return;
     }
   }
+  if (!page) { app.innerHTML = '<p>Für dieses Konto sind keine Bereiche freigegeben.</p>'; return; }
   if (page === 'mitglieder') {
     renderMembers();
     return;
   }
-  if (page === 'gigs') {
+  if (page === 'gigs' || page === 'booking') {
     renderGigBoard();
     return;
   }
@@ -463,6 +489,7 @@ function render() {
     app.innerHTML = `<header><div><h1>${pages[page]}</h1><p class="subtle">Dieser Bereich ist in Planung.</p></div></header>`;
     return;
   }
+  if (!planReady) { app.innerHTML = '<p>Setlisten werden geladen oder sind derzeit nicht verfügbar.</p>'; return; }
 
   const songs = new Map(plan.songs.map(song => [song.id, song]));
   const visibleSets = activeSets();
@@ -563,12 +590,12 @@ function renderMobileNavigation(nav, page, view) {
     ['home', '#home', 'Menü'],
     ['planer', mobileRouteFor(), 'Sets'],
     ['repertoire', mobileRouteFor('repertoire'), 'Repertoire'],
-  ].map(([key, href, title]) => mobileLink(href, mobileIcons[key], title,
+  ].filter(([key]) => key === 'home' || areaAvailable('planer')).map(([key, href, title]) => mobileLink(href, mobileIcons[key], title,
     current === key ? 'aria-current="page"' : '')).join('');
 }
 
 function renderMobileHome(visiblePages) {
-  const available = new Set(['planer', 'leadsheets', 'mitglieder', 'gigs']);
+  const available = new Set(['planer', 'leadsheets', 'mitglieder', 'gigs', 'booking']);
   app.innerHTML = `<div class="mobile-screen">
     <header class="mobile-title"><div><h1>Menü</h1></div></header>
     <div class="mobile-home-grid">
@@ -733,6 +760,7 @@ function renderMembers() {
   app.innerHTML = `<header><div><h1>Mitglieder verwalten</h1>
     <p class="subtle">Freigeschaltete Mitglieder melden sich mit ihrer Google-Adresse an und können den Bandplan bearbeiten.</p></div>
     <div class="actions">${button('Eigenen Alias bearbeiten', 'own-alias')}
+    ${button('Bereichsrechte', 'access-matrix')}
     ${button('Mitglied freischalten', 'member-add', 'class="primary"')}</div></header>
     <section class="panel lead-library" aria-label="Mitgliederfreigaben">${rows || (memberList
       ? '<p>Noch keine Freigaben per E-Mail eingetragen.</p>'
@@ -810,6 +838,26 @@ function editMemberRole(email) {
   });
 }
 
+function editAccessMatrix() {
+  const account = user;
+  const roles = ['member', 'organization'];
+  form('Bereichsrechte', `<div class="access-matrix-scroll"><table class="access-matrix">
+    <thead><tr><th scope="col">Bereich</th>${roles.map(role => `<th scope="col">${memberRoles[role]}</th>`).join('')}<th scope="col">Admin</th></tr></thead>
+    <tbody>${Object.entries(areaNames).map(([area, label]) => `<tr><th scope="row">${label}</th>${roles.map(role =>
+      `<td><input type="checkbox" name="${role}" value="${area}" aria-label="${label} für ${memberRoles[role]}"${canAccessArea(accessMatrix, role, area) ? ' checked' : ''}></td>`).join('')}
+      <td><input type="checkbox" checked disabled aria-label="${label} für Administrator"></td></tr>`).join('')}
+    <tr><th scope="row">Mitglieder verwalten</th><td>–</td><td>–</td><td><input type="checkbox" checked disabled aria-label="Mitgliederverwaltung für Administrator"></td></tr>
+    </tbody></table></div>`, async values => {
+      if (user !== account || !memberAdmin) return false;
+      const matrix = Object.fromEntries(roles.map(role => [role, values.getAll(role)]));
+      try { await cloud.saveAccessMatrix(matrix); }
+      catch { throw new Error('Die Bereichsrechte konnten nicht gespeichert werden.'); }
+      if (user !== account) return false;
+      accessMatrix = matrix;
+      message('Bereichsrechte gespeichert.');
+    });
+}
+
 function renderLeadRepertoire() {
   const list = app.querySelector('.repertoire');
   const needle = query.trim().toLocaleLowerCase('de');
@@ -852,7 +900,7 @@ function renderGigBoard() {
     stopWatchingCalendarConfig = cloud.watchCalendarConfig(config => {
       if (user !== account) return;
       calendarConfig = config;
-      if (location.hash === '#gigs') renderGigBoard();
+      if (isGigPage()) renderGigBoard();
     }, () => {
       if (user === account) message('Die Kalendereinstellungen konnten nicht geladen werden.');
     });
@@ -862,18 +910,18 @@ function renderGigBoard() {
     stopWatchingGigs = cloud.watchGigs(records => {
       if (user !== account) return;
       gigs = records;
-      if (location.hash === '#gigs') renderGigBoard();
+      if (isGigPage()) renderGigBoard();
     }, () => {
       if (user !== account) return;
       gigs = undefined;
       stopWatchingGigs = undefined;
       gigError = true;
       if (dialog.dataset.area === 'gigs' && dialog.open) dialog.close();
-      if (location.hash === '#gigs') renderGigBoard();
+      if (isGigPage()) renderGigBoard();
     });
   }
 
-  const header = `<header class="mobile-title"><h1>Gigs</h1>${gigs && !gigError
+  const header = `<header class="mobile-title"><h1>${currentPage === 'booking' ? 'Gigplanung' : 'Gigs'}</h1>${gigs && !gigError
     ? button(plannerMode() === 'mobile' ? '+' : 'Neuer Gig', 'gig-new',
       'class="primary gig-new" aria-label="Neuer Gig"') : ''}</header>`;
   if (gigError || !gigs) {
@@ -951,8 +999,12 @@ function editCalendarSettings() {
   dialog.dataset.area = 'gigs';
 }
 
+function isGigPage() {
+  return currentPage === 'gigs' || currentPage === 'booking';
+}
+
 function refreshGigBoard() {
-  if (location.hash === '#gigs' && accessState === 'ready') renderGigBoard();
+  if (isGigPage() && accessState === 'ready') renderGigBoard();
 }
 
 async function connectGigCalendar() {
@@ -1468,6 +1520,7 @@ app.addEventListener('click', event => {
       break;
     }
     case 'member-role': editMemberRole(control.closest('[data-member-email]').dataset.memberEmail); break;
+    case 'access-matrix': editAccessMatrix(); break;
     case 'preview': preview = !preview; render(); app.querySelector('[data-action=preview]').focus(); break;
     case 'toggle-planner-mode':
       plannerModePreference = plannerMode() === 'mobile' ? 'desktop' : 'mobile';

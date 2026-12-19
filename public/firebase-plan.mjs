@@ -25,11 +25,14 @@ export async function connectPlan() {
   const editorReference = doc(database, 'plannerState', 'editor');
   const presence = collection(database, 'plannerPresence');
   const calendarConfigReference = doc(database, 'gigSettings', 'calendars');
+  const accessReference = doc(database, 'appSettings', 'areaAccess');
   const leaseMs = 90000;
   const fresh = record => record?.updatedAt?.toMillis() > Date.now() - leaseMs;
 
   return {
     observeUser: callback => onAuthStateChanged(auth, callback),
+    readAccessMatrix: async () => (await getDocFromServer(accessReference)).data(),
+    saveAccessMatrix: matrix => setDoc(accessReference, matrix),
     watchCalendarConfig: (callback, error) => onSnapshot(calendarConfigReference, { includeMetadataChanges: true }, snapshot => {
       if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) callback(snapshot.data());
     }, error),
@@ -85,7 +88,8 @@ export async function connectPlan() {
       const membership = email ? (await getDocFromServer(doc(database, 'memberEmails', email))).data() : undefined;
       const admin = (state?.enabled === true && state.admin === true)
         || (membership?.enabled === true && membership.role === 'admin');
-      return { admin, organization: admin || (membership?.enabled === true && membership.role === 'organization'), alias: state?.alias ?? membership?.alias ?? '' };
+      return { enabled: state?.enabled === true || membership?.enabled === true, admin,
+        organization: admin || (membership?.enabled === true && membership.role === 'organization'), alias: state?.alias ?? membership?.alias ?? '' };
     },
     async setOwnAlias(uid, alias) {
       const profile = doc(database, 'members', uid);
