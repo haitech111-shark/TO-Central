@@ -81,15 +81,24 @@ export async function connectPlan() {
     signOut: () => signOut(auth),
     async readMemberProfile(uid) {
       const state = (await getDocFromServer(doc(database, 'members', uid))).data();
-      return { admin: state?.enabled === true && state.admin === true, alias: state?.alias ?? '' };
+      const email = auth.currentUser?.emailVerified && auth.currentUser.email?.toLowerCase();
+      const membership = email ? (await getDocFromServer(doc(database, 'memberEmails', email))).data() : undefined;
+      const admin = (state?.enabled === true && state.admin === true)
+        || (membership?.enabled === true && membership.role === 'admin');
+      return { admin, organization: admin || (membership?.enabled === true && membership.role === 'organization'), alias: state?.alias ?? membership?.alias ?? '' };
     },
-    setOwnAlias: (uid, alias) => updateDoc(doc(database, 'members', uid), { alias }),
+    async setOwnAlias(uid, alias) {
+      const profile = doc(database, 'members', uid);
+      if ((await getDocFromServer(profile)).exists()) return updateDoc(profile, { alias });
+      return updateDoc(doc(database, 'memberEmails', auth.currentUser.email.toLowerCase()), { alias });
+    },
     async listMembers() {
       const snapshot = await getDocsFromServer(collection(database, 'memberEmails'));
       return snapshot.docs.map(record => ({ email: record.id, ...record.data() }));
     },
-    setMemberAccess: (email, enabled, alias) => setDoc(doc(database, 'memberEmails', email),
-      { enabled, ...(alias === undefined ? {} : { alias }) }, { merge: true }),
+    setMemberAccess: (email, enabled, alias, role) => setDoc(doc(database, 'memberEmails', email),
+      { enabled, ...(alias === undefined ? {} : { alias }), ...(role === undefined ? {} : { role }) }, { merge: true }),
+    setMemberRole: (email, role) => updateDoc(doc(database, 'memberEmails', email), { role }),
     setMemberAlias: (email, alias) => updateDoc(doc(database, 'memberEmails', email), { alias }),
     startPresence(account, onChange, onError) {
       const { uid } = account;

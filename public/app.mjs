@@ -71,6 +71,7 @@ let revision;
 let saving = false;
 let accessState = 'loading';
 let memberAdmin = false;
+let memberOrganization = false;
 let ownAlias = '';
 let memberList;
 let presenceSession;
@@ -178,6 +179,7 @@ async function startHostedPlan() {
       if (dialog.open) dialog.close();
       user = account;
       memberAdmin = false;
+      memberOrganization = false;
       ownAlias = '';
       memberList = undefined;
       plan = emptySharedPlan;
@@ -197,6 +199,7 @@ async function startHostedPlan() {
       void cloud.readMemberProfile(account.uid).then(profile => {
         if (user !== account) return;
         memberAdmin = profile.admin;
+        memberOrganization = profile.organization;
         ownAlias = profile.alias;
         if (memberAdmin && location.hash === '#mitglieder') void refreshMembers();
         else render();
@@ -397,7 +400,9 @@ function render() {
   }
   const [route, parameters] = location.hash.slice(1).split('?', 2);
   const mobileRoute = new URLSearchParams(parameters);
-  const visiblePages = memberAdmin ? { ...pages, mitglieder: 'Mitglieder verwalten' } : pages;
+  const visiblePages = Object.fromEntries(Object.entries(pages).filter(([page]) =>
+    !hosted || memberOrganization || !['booking', 'finanzen'].includes(page)));
+  if (memberAdmin) visiblePages.mitglieder = 'Mitglieder verwalten';
   const page = mobile && (route === 'home' || !route) ? 'home'
     : Object.hasOwn(visiblePages, route) ? route : 'planer';
   const collections = plan.collections ?? [];
@@ -710,11 +715,19 @@ function renderMobileSongs() {
     </div>`).join('') || '<p class="mobile-empty">Keine passenden Songs.</p>';
 }
 
+const memberRoles = { member: 'Bandmitglied', organization: 'Band-Orga', admin: 'Administrator' };
+
+function memberRoleField(role = 'member') {
+  return `<label>Rolle<select name="role">${Object.entries(memberRoles).map(([value, name]) =>
+    `<option value="${value}"${value === role ? ' selected' : ''}>${name}</option>`).join('')}</select></label>`;
+}
+
 function renderMembers() {
-  const rows = memberList?.map(({ email, enabled, alias }) => `<div class="song" data-member-email="${html(email)}">
+  const rows = memberList?.map(({ email, enabled, alias, role = 'member' }) => `<div class="song" data-member-email="${html(email)}">
     <span aria-hidden="true"></span><span class="song-name">${html(alias || email)}
-      <small class="song-comment">${alias ? html(email) + ' · ' : ''}${enabled ? 'Freigeschaltet' : 'Gesperrt'}</small></span>
+      <small class="song-comment">${alias ? html(email) + ' · ' : ''}${enabled ? 'Freigeschaltet' : 'Gesperrt'} · ${html(memberRoles[role])}</small></span>
     <div class="actions">${button('Alias bearbeiten', 'member-alias', `aria-label="Alias bearbeiten: ${html(email)}"`)}
+    ${button('Rolle ändern', 'member-role', `aria-label="Rolle ändern: ${html(email)}"`)}
     ${button(enabled ? 'Sperren' : 'Freischalten', enabled ? 'member-disable' : 'member-enable',
       `aria-label="${enabled ? 'Sperren' : 'Freischalten'}: ${html(email)}"`)}</div></div>`).join('');
   app.innerHTML = `<header><div><h1>Mitglieder verwalten</h1>
@@ -765,14 +778,14 @@ function editMembership(email, enabled = true, editAlias = false) {
   const aliasField = !email || editAlias
     ? `<label>Alias (optional)<input name="alias" maxlength="60" value="${html(alias)}"></label>` : '';
   form(editAlias ? 'Alias bearbeiten' : enabled ? 'Mitglied freischalten' : 'Mitglied sperren',
-    addressField + aliasField, async values => {
+    addressField + aliasField + (!email ? memberRoleField() : ''), async values => {
     const address = email ?? values.get('email').trim().toLowerCase();
     if (!/^[^@\s/]+@[^@\s/]+\.[^@\s/]+$/.test(address)) throw new Error('Bitte gib eine gültige Google-Adresse ein.');
     if (user !== account || !memberAdmin) return false;
     try {
       const newAlias = values.get('alias')?.trim();
       if (editAlias) await cloud.setMemberAlias(address, newAlias);
-      else await cloud.setMemberAccess(address, enabled, newAlias);
+      else await cloud.setMemberAccess(address, enabled, newAlias, values.get('role') ?? undefined);
     } catch {
       throw new Error('Die Freigabe konnte nicht geändert werden.');
     }
@@ -780,6 +793,21 @@ function editMembership(email, enabled = true, editAlias = false) {
     await refreshMembers();
     message(editAlias ? 'Alias gespeichert.' : enabled ? 'Mitglied freigeschaltet.' : 'Mitglied gesperrt.');
   }, editAlias ? 'Speichern' : enabled ? 'Freischalten' : 'Sperren');
+}
+
+function editMemberRole(email) {
+  const account = user;
+  const role = memberList?.find(member => member.email === email)?.role ?? 'member';
+  form('Rolle ändern', `<p>${html(email)}</p>${memberRoleField(role)}`, async values => {
+    if (user !== account || !memberAdmin) return false;
+    const nextRole = values.get('role');
+    if (!Object.hasOwn(memberRoles, nextRole)) throw new Error('Bitte wähle eine gültige Rolle.');
+    try { await cloud.setMemberRole(email, nextRole); }
+    catch { throw new Error('Die Rolle konnte nicht gespeichert werden.'); }
+    if (user !== account) return false;
+    await refreshMembers();
+    message('Rolle gespeichert.');
+  });
 }
 
 function renderLeadRepertoire() {
@@ -1439,6 +1467,7 @@ app.addEventListener('click', event => {
       editMembership(email, true, true);
       break;
     }
+    case 'member-role': editMemberRole(control.closest('[data-member-email]').dataset.memberEmail); break;
     case 'preview': preview = !preview; render(); app.querySelector('[data-action=preview]').focus(); break;
     case 'toggle-planner-mode':
       plannerModePreference = plannerMode() === 'mobile' ? 'desktop' : 'mobile';

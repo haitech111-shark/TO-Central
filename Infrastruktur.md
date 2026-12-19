@@ -61,6 +61,8 @@ TO-Central behandelt das Gig-Datum als ganztägigen Termin und überträgt Name,
 
 ## Gemeinsamen Bandplan freigeben
 
+In **Mitglieder verwalten** kann ein Administrator den per Google-Adresse freigeschalteten Konten die Rollen **Bandmitglied**, **Band-Orga** und **Administrator** zuweisen. Ältere E-Mail-Freigaben ohne Rolle gelten als Bandmitglied. Die bereits direkt über die UID eingerichteten Administratoren behalten ihre bisherige Berechtigung. Eine Änderung der E-Mail-Rolle entzieht diesen älteren UID-Administratoren die ursprüngliche Berechtigung nicht. Nach einer Änderung der Rolle ist die App beim betroffenen Mitglied neu zu laden, um die Navigation zu aktualisieren. Die Firestore-Regeln prüfen Berechtigungen bei jedem Zugriff.
+
 1. Registriere in den Firebase-Projekteinstellungen eine Web-App, falls noch keine vorhanden ist. Aktiviere unter **Authentication → Sign-in method** den Anbieter **Google**. Prüfe unter **Authentication → Settings → Authorized domains**, dass die Hosting-Domain zugelassen ist.
 2. Richte die Cloud-Firestore-Datenbank im Produktionsmodus am gewählten Standort ein. Prüfe den Standort vor dem Import von Banddaten. Beim Regeln-Deploy kann die Firebase CLI andernfalls automatisch eine fehlende Standarddatenbank anlegen. Sobald die Datenbank existiert, veröffentliche die Zugriffsregeln mit `firebase deploy --only firestore:rules --project to-zentrale`. Der bestehende GitHub-Workflow veröffentlicht die Web-Dateien.
 

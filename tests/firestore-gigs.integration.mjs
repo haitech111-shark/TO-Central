@@ -60,6 +60,18 @@ await request('PATCH', 'gigSettings/calendars', admin, settings, 200);
 await request('GET', 'gigSettings/calendars', member, undefined, 200);
 await request('GET', 'gigSettings/calendars', outsider, undefined, 403);
 
+const organization = memberToken('test-organization', 'orga@example.test');
+const emailAdmin = memberToken('test-email-admin', 'email-admin@example.test');
+await request('PATCH', 'memberEmails/orga@example.test', admin, { enabled: true, role: 'organization' }, 200);
+await request('PATCH', 'memberEmails/email-admin@example.test', admin, { enabled: true, role: 'admin' }, 200);
+await request('GET', 'gigs/first', organization, undefined, 200);
+await request('GET', 'memberEmails', organization, undefined, 403);
+await request('PATCH', 'memberEmails/orga@example.test', organization, { enabled: true, role: 'admin' }, 403);
+await request('GET', 'memberEmails', emailAdmin, undefined, 200);
+await request('PATCH', 'memberEmails/orga@example.test', emailAdmin, { enabled: true, role: 'member' }, 200);
+await request('PATCH', 'memberEmails/email-admin@example.test', admin, { enabled: false, role: 'admin' }, 200);
+await request('GET', 'memberEmails', emailAdmin, undefined, 403);
+
 const sync = { token: '00000000-0000-4000-8000-000000000001', uid: 'test-member' };
 const documentName = `projects/${project}/databases/(default)/documents/gigs/first`;
 const lock = { writes: [{
