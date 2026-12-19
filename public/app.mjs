@@ -650,7 +650,6 @@ function renderMobilePlanner(route, collections) {
             <span class="mobile-toolbar">${mobileReordering
               ? button('↑', 'mobile-up', `class="mobile-icon-button" aria-label="${title} nach oben" ${index === 0 ? 'disabled' : ''}`)
                 + button('↓', 'mobile-down', `class="mobile-icon-button" aria-label="${title} nach unten" ${index === set.entries.length - 1 ? 'disabled' : ''}`)
-                + '<span class="mobile-drag-handle" aria-hidden="true">☰</span>'
               : button('…', 'move', `class="mobile-icon-button" aria-label="Song verschieben oder entfernen: ${title}"`)}</span>
           </div>`;
         }).join('') || '<p class="mobile-empty">In diesem Set sind noch keine Songs.</p>'}
@@ -1567,41 +1566,62 @@ function updateMobileDrop() {
   before?.classList.add('mobile-drop-before');
   mobileDrag.before = before?.dataset.entry;
   const edge = 100;
-  if (y < edge) window.scrollBy(0, -8);
-  else if (y > innerHeight - edge) window.scrollBy(0, 8);
+  if (mobileDrag.moved && y < edge) window.scrollBy(0, -8);
+  else if (mobileDrag.moved && y > innerHeight - edge) window.scrollBy(0, 8);
   mobileDrag.frame = requestAnimationFrame(updateMobileDrop);
 }
 
-app.addEventListener('pointerdown', event => {
-  const handle = event.target.closest('.mobile-drag-handle');
-  if (!handle || !event.isPrimary || event.button !== 0 || !requireEditor()) return;
-  const row = handle.closest('.mobile-track');
-  mobileDrag = { row, list: row.parentElement, y: event.clientY, pointer: event.pointerId };
-  handle.setPointerCapture(event.pointerId);
-  row.classList.add('mobile-dragging');
-  updateMobileDrop();
-});
+app.addEventListener('touchstart', event => {
+  const row = event.target.closest('.mobile-track');
+  if (!row || event.target.closest('button') || event.touches.length !== 1 || mobileDrag) return;
+  const touch = event.touches[0];
+  mobileDrag = { row, list: row.parentElement, x: touch.clientX, y: touch.clientY, pointer: touch.identifier };
+  mobileDrag.timer = setTimeout(() => {
+    if (!mobileDrag || !row.isConnected || !requireEditor()) { mobileDrag = undefined; return; }
+    mobileDrag.active = true;
+    row.classList.add('mobile-dragging');
+    updateMobileDrop();
+  }, 500);
+}, { passive: true });
 
-app.addEventListener('pointermove', event => {
-  if (mobileDrag?.pointer === event.pointerId) mobileDrag.y = event.clientY;
-});
+app.addEventListener('touchmove', event => {
+  if (!mobileDrag) return;
+  const touch = [...event.touches].find(item => item.identifier === mobileDrag.pointer);
+  if (!touch) return;
+  if (!mobileDrag.active) {
+    if (Math.hypot(touch.clientX - mobileDrag.x, touch.clientY - mobileDrag.y) > 10) {
+      clearTimeout(mobileDrag.timer);
+      mobileDrag = undefined;
+    }
+    return;
+  }
+  if (event.cancelable) event.preventDefault();
+  if (Math.abs(touch.clientY - mobileDrag.y) > 0) mobileDrag.moved = true;
+  mobileDrag.y = touch.clientY;
+}, { passive: false });
 
 function finishMobileDrag(event) {
-  if (mobileDrag?.pointer !== event.pointerId) return;
-  const { row, list, before, frame } = mobileDrag;
+  if (!mobileDrag || ![...event.changedTouches].some(touch => touch.identifier === mobileDrag.pointer)) return;
+  const { row, list, before, frame, timer, active, moved } = mobileDrag;
   mobileDrag = undefined;
+  clearTimeout(timer);
+  if (!active) return;
   cancelAnimationFrame(frame);
   row.classList.remove('mobile-dragging');
   list.classList.remove('mobile-drop-end');
   list.querySelector('.mobile-drop-before')?.classList.remove('mobile-drop-before');
-  if (event.type !== 'pointerup' || !row.isConnected) return;
+  if (event.type !== 'touchend' || !row.isConnected) return;
+  if (event.cancelable) event.preventDefault();
+  if (!moved) return;
   const setId = row.closest('[data-set]').dataset.set;
   void change(placeSong(plan, { sourceSetId: setId, entryId: row.dataset.entry, targetSetId: setId, beforeId: before }));
 }
 
-app.addEventListener('pointerup', finishMobileDrag);
-app.addEventListener('pointercancel', finishMobileDrag);
-app.addEventListener('lostpointercapture', finishMobileDrag);
+app.addEventListener('touchend', finishMobileDrag, { passive: false });
+app.addEventListener('touchcancel', finishMobileDrag);
+app.addEventListener('contextmenu', event => {
+  if (event.target.closest('.mobile-track')) event.preventDefault();
+});
 
 app.addEventListener('dragstart', event => {
   const handle = event.target.closest('[data-set-handle]');
