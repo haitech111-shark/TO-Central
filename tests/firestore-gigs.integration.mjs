@@ -316,6 +316,30 @@ assert.equal(live.fields.status.stringValue, 'confirmed');
 assert.equal(live.fields.title.stringValue, gig.title);
 await request('GET', `${sandboxRoot}/gigPlanning/first/history/status-2`, organization, undefined, 200);
 
+function deletionLock(scope, uid) {
+  return { writes: [{ update: { name: `${prefix}/${scope}gigDeletion/first`,
+    fields: fields({ uid, token: '00000000-0000-4000-8000-000000000101' }) },
+    updateTransforms: [{ fieldPath: 'startedAt', setToServerValue: 'REQUEST_TIME' }] }] };
+}
+const cascade = (scope, paths) => ({ writes: [...paths, 'gigDeletion/first'].map(path => ({ delete: `${prefix}/${scope}${path}` })) });
+await request('POST', ':commit', member, deletionLock('', 'test-member'), 403);
+await request('POST', ':commit', organization, deletionLock(sandboxRoot + '/', 'test-organization'), 200);
+const sandboxCascade = cascade(sandboxRoot + '/', ['gigs/first', 'gigPlanning/first', 'gigPlanning/first/history/status-2',
+  'gigPolls/first', `gigPolls/first/reasons/${voterAddress}`]);
+await request('POST', ':commit', member, sandboxCascade, 403);
+await request('POST', ':commit', organization, sandboxCascade, 200);
+await request('GET', `${sandboxRoot}/gigs/first`, member, undefined, 404);
+await request('GET', 'gigs/first', member, undefined, 200);
+
+await request('POST', ':commit', organization, deletionLock('', 'test-organization'), 200);
+await request('GET', 'gigPlanning/first/restores', organization, undefined, 200);
+await request('POST', ':commit', organization, { writes: [historyWrite('during-deletion', {
+  type: 'note', text: 'Late entry', author: 'test-organization', authorName: 'Orga',
+})] }, 403);
+await request('POST', ':commit', organization, deletionLock('', 'test-organization'), 403);
+await request('POST', ':commit', admin, cascade('', ['gigs/first']), 403);
+await request('POST', ':commit', organization, { writes: [{ delete: prefix + '/gigDeletion/first' }] }, 200);
+
 const newGeneration = '00000000-0000-4000-8000-000000000043';
 await request('POST', ':commit', admin, sandboxDescriptor(newGeneration), 200);
 await request('POST', ':commit', admin, activateSandbox(newGeneration), 200);

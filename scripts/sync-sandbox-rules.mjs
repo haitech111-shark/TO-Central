@@ -11,16 +11,16 @@ if (start < 0 || finish < 0) throw new Error('Missing sandbox rule boundaries.')
 const blocks = source.slice(0, start).split(/(?=^    (?:match|function) )/m);
 const headings = [
   'match /plannerPresence/', 'match /plannerState/', 'function currentEditor(',
-  'match /gigSettings/pollParticipants', 'match /gigPolls/', 'match /gigs/',
+  'match /gigSettings/pollParticipants', 'match /gigDeletion/', 'match /gigPolls/', 'match /gigs/',
   'match /gigPlanning/', 'match /plans/band',
 ];
 const copies = headings.map(heading => {
   const block = blocks.find(value => value.startsWith('    ' + heading));
   if (!block) throw new Error(`Missing production rules for ${heading}.`);
   return block.trimEnd()
-    .replace(/\/documents\/(?=plannerState\/|gigSettings\/|gigPolls\/|gigs\/|gigPlanning\/)/g, '/documents/sandboxData/$(generation)/')
+    .replace(/\/documents\/(?=plannerState\/|gigSettings\/|gigDeletion\/|gigPolls\/|gigs\/|gigPlanning\/)/g, '/documents/sandboxData/$(generation)/')
     .replace(/\bcurrentEditor\(/g, 'sandboxEditor(')
-    .replace(/(allow [\w, ]+: if )/g, '$1sandboxActive() && ')
+    .replace(/(allow [\w, ]+: if )([^;]+);/g, '$1sandboxActive() && ($2);')
     .replace(/^(?=\S| +\S)/gm, '  ');
 });
 

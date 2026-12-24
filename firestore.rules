@@ -124,7 +124,36 @@ service cloud.firestore {
         && request.resource.data.participants is map && request.resource.data.participants.size() <= 50;
     }
 
+    function activeGigDeletion(path) {
+      return exists(path) && request.time - get(path).data.startedAt < duration.value(120, 's');
+    }
+
+    function ownsGigDeletion(path) {
+      return areaAllowed('booking') && activeGigDeletion(path) && get(path).data.uid == request.auth.uid;
+    }
+
+    match /gigDeletion/{id} {
+      function lockPath() {
+        return /databases/$(database)/documents/gigDeletion/$(id);
+      }
+
+      function gigUnlocked() {
+        let gig = get(/databases/$(database)/documents/gigs/$(id)).data;
+        return !('calendarSync' in gig) || request.time - gig.calendarSync.updatedAt >= duration.value(90, 's');
+      }
+
+      allow get: if areaAllowed('booking');
+      allow create, update: if areaAllowed('booking') && gigUnlocked() && !activeGigDeletion(lockPath())
+        && request.resource.data.keys().hasOnly(['uid', 'token', 'startedAt'])
+        && request.resource.data.uid == request.auth.uid && request.resource.data.startedAt == request.time
+        && request.resource.data.token is string && request.resource.data.token.size() == 36;
+      allow delete: if ownsGigDeletion(lockPath());
+    }
+
     match /gigPolls/{id} {
+      function deletionPath() {
+        return /databases/$(database)/documents/gigDeletion/$(id);
+      }
       function gigPath() {
         return /databases/$(database)/documents/gigs/$(id);
       }
@@ -184,9 +213,10 @@ service cloud.firestore {
       }
 
       allow get: if areaAllowed('booking') || (gigAccess() && isVoter(resource.data));
-      allow create: if areaAllowed('booking') && validPoll(1);
-      allow update: if validUpdate() && gigAccess();
-      allow update: if resource.data.date != request.resource.data.date && areaAllowed('booking') && validPoll(resource.data.revision + 1);
+      allow create: if !activeGigDeletion(deletionPath()) && areaAllowed('booking') && validPoll(1);
+      allow update: if !activeGigDeletion(deletionPath()) && validUpdate() && gigAccess();
+      allow update: if !activeGigDeletion(deletionPath()) && resource.data.date != request.resource.data.date && areaAllowed('booking') && validPoll(resource.data.revision + 1);
+      allow delete: if ownsGigDeletion(deletionPath());
 
       match /reasons/{voter} {
         function ownReason() {
@@ -204,11 +234,15 @@ service cloud.firestore {
 
         allow get: if areaAllowed('booking') || ownReason();
         allow list: if areaAllowed('booking');
-        allow create, update: if ownReason() && validReason();
+        allow create, update: if !activeGigDeletion(deletionPath()) && ownReason() && validReason();
+        allow delete: if ownsGigDeletion(deletionPath());
       }
     }
 
     match /gigs/{id} {
+      function deletionPath() {
+        return /databases/$(database)/documents/gigDeletion/$(id);
+      }
       function gigFields() {
         return ['title', 'date', 'location', 'venueAddress', 'notes', 'status', 'revision'];
       }
@@ -266,19 +300,23 @@ service cloud.firestore {
         && request.resource.data.status == 'inquiry' && validGig() && gigAccess();
       allow create: if 'historyVersion' in request.resource.data && request.resource.data.revision == 1
         && request.resource.data.keys().hasOnly(gigFields().concat(['historyVersion', 'pollAcceptedDate'])) && validGig() && restoring();
-      allow update: if changedFields().hasOnly(gigFields()) && request.resource.data.revision == resource.data.revision + 1
+      allow update: if !activeGigDeletion(deletionPath()) && changedFields().hasOnly(gigFields()) && request.resource.data.revision == resource.data.revision + 1
         && !locked() && validGig() && gigAccess();
-      allow update: if changedFields().hasAny(['historyVersion']) && changedFields().hasOnly(gigFields().concat(['historyVersion', 'pollAcceptedDate']))
+      allow update: if !activeGigDeletion(deletionPath()) && changedFields().hasAny(['historyVersion']) && changedFields().hasOnly(gigFields().concat(['historyVersion', 'pollAcceptedDate']))
         && request.resource.data.revision == resource.data.revision + 1 && !locked() && validGig() && restoring();
-      allow update: if changedFields().hasOnly(['status', 'revision', 'pollAcceptedDate'])
+      allow update: if !activeGigDeletion(deletionPath()) && changedFields().hasOnly(['status', 'revision', 'pollAcceptedDate'])
         && resource.data.status == 'inquiry' && request.resource.data.status == 'accepted'
         && request.resource.data.pollAcceptedDate == resource.data.date && request.resource.data.revision == resource.data.revision + 1
         && !locked() && acceptingPoll() && gigAccess();
-      allow update: if changedFields().hasOnly(['calendarSync', 'calendarSyncedRevision'])
+      allow update: if !activeGigDeletion(deletionPath()) && changedFields().hasOnly(['calendarSync', 'calendarSyncedRevision'])
         && (('calendarSync' in request.resource.data && startSync()) || finishSync()) && gigAccess();
+      allow delete: if ownsGigDeletion(deletionPath());
     }
 
     match /gigPlanning/{id} {
+      function deletionPath() {
+        return /databases/$(database)/documents/gigDeletion/$(id);
+      }
       function gigPath() {
         return /databases/$(database)/documents/gigs/$(id);
       }
@@ -302,9 +340,10 @@ service cloud.firestore {
       }
 
       allow get: if areaAllowed('booking');
-      allow create: if areaAllowed('booking') && existsAfter(gigPath()) && validDetails() && request.resource.data.revision == 1;
-      allow update: if areaAllowed('booking') && exists(gigPath()) && validDetails()
+      allow create: if !activeGigDeletion(deletionPath()) && areaAllowed('booking') && existsAfter(gigPath()) && validDetails() && request.resource.data.revision == 1;
+      allow update: if !activeGigDeletion(deletionPath()) && areaAllowed('booking') && exists(gigPath()) && validDetails()
         && request.resource.data.revision == resource.data.revision + 1;
+      allow delete: if ownsGigDeletion(deletionPath());
 
       function validAuthor() {
           let data = request.resource.data;
@@ -340,13 +379,17 @@ service cloud.firestore {
       }
 
       match /history/{entry} {
-        allow read: if areaAllowed('booking') && currentHistoryVersion() == '';
-        allow create: if activeHistoryVersion() == '' && gigAccess() && validAuthor() && validStatusEvent();
-        allow create: if activeHistoryVersion() == '' && areaAllowed('booking') && validAuthor() && validNote();
+        allow read: if (areaAllowed('booking') && currentHistoryVersion() == '') || ownsGigDeletion(deletionPath());
+        allow create: if !activeGigDeletion(deletionPath()) && existsAfter(gigPath())
+          && getAfter(gigPath()).data.get('historyVersion', '') == '' && validAuthor()
+          && ((request.resource.data.type in ['status', 'gig'] && validStatusEvent() && gigAccess())
+            || (validNote() && areaAllowed('booking')));
+        allow delete: if ownsGigDeletion(deletionPath());
       }
 
       match /restores/{version} {
-        allow create: if areaAllowed('booking') && version.size() == 36
+        allow list, delete: if ownsGigDeletion(deletionPath());
+        allow create: if !activeGigDeletion(deletionPath()) && areaAllowed('booking') && version.size() == 36
           && request.resource.data.keys().hasOnly(['owner', 'createdAt'])
           && request.resource.data.owner == request.auth.uid && request.resource.data.createdAt == request.time;
 
@@ -359,10 +402,12 @@ service cloud.firestore {
               && data.author is string && data.author.size() <= 128 && data.authorName is string && data.authorName.size() <= 120
               && data.createdAt is timestamp && data.get('text', '') is string && data.get('text', '').size() <= 6000;
           }
-          allow read: if areaAllowed('booking') && currentHistoryVersion() == version;
-          allow create: if areaAllowed('booking') && activeHistoryVersion() != version && stagedEntry();
-          allow create: if activeHistoryVersion() == version && gigAccess() && validAuthor() && validStatusEvent();
-          allow create: if activeHistoryVersion() == version && areaAllowed('booking') && validAuthor() && validNote();
+          allow read: if (areaAllowed('booking') && currentHistoryVersion() == version) || ownsGigDeletion(deletionPath());
+          allow create: if !activeGigDeletion(deletionPath()) && areaAllowed('booking') && activeHistoryVersion() != version && stagedEntry();
+          allow create: if !activeGigDeletion(deletionPath()) && activeHistoryVersion() == version && validAuthor()
+            && ((request.resource.data.type in ['status', 'gig'] && validStatusEvent() && gigAccess())
+              || (validNote() && areaAllowed('booking')));
+          allow delete: if ownsGigDeletion(deletionPath());
         }
       }
     }
@@ -382,7 +427,7 @@ service cloud.firestore {
     }
 
     function backupOperator() {
-      return membershipAdmin() && verifiedEmail() && request.auth.token.email.lower() == 'toern.on.band@gmail.com';
+      return googleUser() && verifiedEmail() && request.auth.token.email.lower() == 'toern.on.band@gmail.com' && membershipAdmin();
     }
 
     function restoringProductionBackup() {
@@ -400,19 +445,25 @@ service cloud.firestore {
       allow write: if restoringProductionBackup();
     }
     match /gigs/{id} {
-      allow write: if restoringProductionBackup();
+      allow write: if restoringProductionBackup() && !activeGigDeletion(/databases/$(database)/documents/gigDeletion/$(id));
     }
     match /gigPlanning/{id} {
-      allow write: if restoringProductionBackup();
+      function deletionPath() {
+        return /databases/$(database)/documents/gigDeletion/$(id);
+      }
+      allow write: if restoringProductionBackup() && !activeGigDeletion(deletionPath());
       match /history/{entry} {
         allow read: if backupOperator();
-        allow write: if restoringProductionBackup();
+        allow write: if restoringProductionBackup() && !activeGigDeletion(deletionPath());
       }
     }
     match /gigPolls/{id} {
-      allow write: if restoringProductionBackup();
+      function deletionPath() {
+        return /databases/$(database)/documents/gigDeletion/$(id);
+      }
+      allow write: if restoringProductionBackup() && !activeGigDeletion(deletionPath());
       match /reasons/{voter} {
-        allow write: if restoringProductionBackup();
+        allow write: if restoringProductionBackup() && !activeGigDeletion(deletionPath());
       }
     }
     match /gigSettings/{setting} {
@@ -449,22 +500,22 @@ service cloud.firestore {
       }
 
       match /plannerPresence/{uid} {
-        allow read: if sandboxActive() && areaAllowed('planer');
-        allow create, update: if sandboxActive() && areaAllowed('planer') && request.auth.uid == uid
+        allow read: if sandboxActive() && (areaAllowed('planer'));
+        allow create, update: if sandboxActive() && (areaAllowed('planer') && request.auth.uid == uid
           && request.resource.data.keys().hasOnly(['alias', 'updatedAt'])
           && request.resource.data.alias is string
           && request.resource.data.alias.size() > 0 && request.resource.data.alias.size() <= 60
-          && request.resource.data.updatedAt == request.time;
-        allow delete: if sandboxActive() && googleUser() && request.auth.uid == uid;
+          && request.resource.data.updatedAt == request.time);
+        allow delete: if sandboxActive() && (googleUser() && request.auth.uid == uid);
       }
 
       match /plannerState/editor {
-        allow get: if sandboxActive() && areaAllowed('planer');
-        allow create, update: if sandboxActive() && areaAllowed('planer')
+        allow get: if sandboxActive() && (areaAllowed('planer'));
+        allow create, update: if sandboxActive() && (areaAllowed('planer')
           && request.resource.data.keys().hasOnly(['uid', 'updatedAt'])
           && request.resource.data.uid == request.auth.uid
-          && request.resource.data.updatedAt == request.time;
-        allow delete: if sandboxActive() && googleUser() && resource.data.uid == request.auth.uid;
+          && request.resource.data.updatedAt == request.time);
+        allow delete: if sandboxActive() && (googleUser() && resource.data.uid == request.auth.uid);
       }
 
       function sandboxEditor() {
@@ -474,12 +525,33 @@ service cloud.firestore {
       }
 
       match /gigSettings/pollParticipants {
-        allow get: if sandboxActive() && areaAllowed('booking');
-        allow create, update: if sandboxActive() && membershipAdmin() && request.resource.data.keys().hasOnly(['participants'])
-          && request.resource.data.participants is map && request.resource.data.participants.size() <= 50;
+        allow get: if sandboxActive() && (areaAllowed('booking'));
+        allow create, update: if sandboxActive() && (membershipAdmin() && request.resource.data.keys().hasOnly(['participants'])
+          && request.resource.data.participants is map && request.resource.data.participants.size() <= 50);
+      }
+
+      match /gigDeletion/{id} {
+        function lockPath() {
+          return /databases/$(database)/documents/sandboxData/$(generation)/gigDeletion/$(id);
+        }
+
+        function gigUnlocked() {
+          let gig = get(/databases/$(database)/documents/sandboxData/$(generation)/gigs/$(id)).data;
+          return !('calendarSync' in gig) || request.time - gig.calendarSync.updatedAt >= duration.value(90, 's');
+        }
+
+        allow get: if sandboxActive() && (areaAllowed('booking'));
+        allow create, update: if sandboxActive() && (areaAllowed('booking') && gigUnlocked() && !activeGigDeletion(lockPath())
+          && request.resource.data.keys().hasOnly(['uid', 'token', 'startedAt'])
+          && request.resource.data.uid == request.auth.uid && request.resource.data.startedAt == request.time
+          && request.resource.data.token is string && request.resource.data.token.size() == 36);
+        allow delete: if sandboxActive() && (ownsGigDeletion(lockPath()));
       }
 
       match /gigPolls/{id} {
+        function deletionPath() {
+          return /databases/$(database)/documents/sandboxData/$(generation)/gigDeletion/$(id);
+        }
         function gigPath() {
           return /databases/$(database)/documents/sandboxData/$(generation)/gigs/$(id);
         }
@@ -538,10 +610,11 @@ service cloud.firestore {
             && (validVote(next, voter) || validReplacement(next, voter)) && validProgress(next, voter);
         }
 
-        allow get: if sandboxActive() && areaAllowed('booking') || (gigAccess() && isVoter(resource.data));
-        allow create: if sandboxActive() && areaAllowed('booking') && validPoll(1);
-        allow update: if sandboxActive() && validUpdate() && gigAccess();
-        allow update: if sandboxActive() && resource.data.date != request.resource.data.date && areaAllowed('booking') && validPoll(resource.data.revision + 1);
+        allow get: if sandboxActive() && (areaAllowed('booking') || (gigAccess() && isVoter(resource.data)));
+        allow create: if sandboxActive() && (!activeGigDeletion(deletionPath()) && areaAllowed('booking') && validPoll(1));
+        allow update: if sandboxActive() && (!activeGigDeletion(deletionPath()) && validUpdate() && gigAccess());
+        allow update: if sandboxActive() && (!activeGigDeletion(deletionPath()) && resource.data.date != request.resource.data.date && areaAllowed('booking') && validPoll(resource.data.revision + 1));
+        allow delete: if sandboxActive() && (ownsGigDeletion(deletionPath()));
 
         match /reasons/{voter} {
           function ownReason() {
@@ -557,13 +630,17 @@ service cloud.firestore {
               && (next.votes[voter] == 'no' || data.text == '');
           }
 
-          allow get: if sandboxActive() && areaAllowed('booking') || ownReason();
-          allow list: if sandboxActive() && areaAllowed('booking');
-          allow create, update: if sandboxActive() && ownReason() && validReason();
+          allow get: if sandboxActive() && (areaAllowed('booking') || ownReason());
+          allow list: if sandboxActive() && (areaAllowed('booking'));
+          allow create, update: if sandboxActive() && (!activeGigDeletion(deletionPath()) && ownReason() && validReason());
+          allow delete: if sandboxActive() && (ownsGigDeletion(deletionPath()));
         }
       }
 
       match /gigs/{id} {
+        function deletionPath() {
+          return /databases/$(database)/documents/sandboxData/$(generation)/gigDeletion/$(id);
+        }
         function gigFields() {
           return ['title', 'date', 'location', 'venueAddress', 'notes', 'status', 'revision'];
         }
@@ -616,24 +693,28 @@ service cloud.firestore {
             && completed.pending.size() == 0 && completed.date == resource.data.date;
         }
 
-        allow get, list: if sandboxActive() && gigAccess();
-        allow create: if sandboxActive() && request.resource.data.keys().hasOnly(gigFields()) && request.resource.data.revision == 1
-          && request.resource.data.status == 'inquiry' && validGig() && gigAccess();
-        allow create: if sandboxActive() && 'historyVersion' in request.resource.data && request.resource.data.revision == 1
-          && request.resource.data.keys().hasOnly(gigFields().concat(['historyVersion', 'pollAcceptedDate'])) && validGig() && restoring();
-        allow update: if sandboxActive() && changedFields().hasOnly(gigFields()) && request.resource.data.revision == resource.data.revision + 1
-          && !locked() && validGig() && gigAccess();
-        allow update: if sandboxActive() && changedFields().hasAny(['historyVersion']) && changedFields().hasOnly(gigFields().concat(['historyVersion', 'pollAcceptedDate']))
-          && request.resource.data.revision == resource.data.revision + 1 && !locked() && validGig() && restoring();
-        allow update: if sandboxActive() && changedFields().hasOnly(['status', 'revision', 'pollAcceptedDate'])
+        allow get, list: if sandboxActive() && (gigAccess());
+        allow create: if sandboxActive() && (request.resource.data.keys().hasOnly(gigFields()) && request.resource.data.revision == 1
+          && request.resource.data.status == 'inquiry' && validGig() && gigAccess());
+        allow create: if sandboxActive() && ('historyVersion' in request.resource.data && request.resource.data.revision == 1
+          && request.resource.data.keys().hasOnly(gigFields().concat(['historyVersion', 'pollAcceptedDate'])) && validGig() && restoring());
+        allow update: if sandboxActive() && (!activeGigDeletion(deletionPath()) && changedFields().hasOnly(gigFields()) && request.resource.data.revision == resource.data.revision + 1
+          && !locked() && validGig() && gigAccess());
+        allow update: if sandboxActive() && (!activeGigDeletion(deletionPath()) && changedFields().hasAny(['historyVersion']) && changedFields().hasOnly(gigFields().concat(['historyVersion', 'pollAcceptedDate']))
+          && request.resource.data.revision == resource.data.revision + 1 && !locked() && validGig() && restoring());
+        allow update: if sandboxActive() && (!activeGigDeletion(deletionPath()) && changedFields().hasOnly(['status', 'revision', 'pollAcceptedDate'])
           && resource.data.status == 'inquiry' && request.resource.data.status == 'accepted'
           && request.resource.data.pollAcceptedDate == resource.data.date && request.resource.data.revision == resource.data.revision + 1
-          && !locked() && acceptingPoll() && gigAccess();
-        allow update: if sandboxActive() && changedFields().hasOnly(['calendarSync', 'calendarSyncedRevision'])
-          && (('calendarSync' in request.resource.data && startSync()) || finishSync()) && gigAccess();
+          && !locked() && acceptingPoll() && gigAccess());
+        allow update: if sandboxActive() && (!activeGigDeletion(deletionPath()) && changedFields().hasOnly(['calendarSync', 'calendarSyncedRevision'])
+          && (('calendarSync' in request.resource.data && startSync()) || finishSync()) && gigAccess());
+        allow delete: if sandboxActive() && (ownsGigDeletion(deletionPath()));
       }
 
       match /gigPlanning/{id} {
+        function deletionPath() {
+          return /databases/$(database)/documents/sandboxData/$(generation)/gigDeletion/$(id);
+        }
         function gigPath() {
           return /databases/$(database)/documents/sandboxData/$(generation)/gigs/$(id);
         }
@@ -656,10 +737,11 @@ service cloud.firestore {
               'brief-band', 'play-gig', 'send-invoice', 'record-gema', 'settle-gig']);
         }
 
-        allow get: if sandboxActive() && areaAllowed('booking');
-        allow create: if sandboxActive() && areaAllowed('booking') && existsAfter(gigPath()) && validDetails() && request.resource.data.revision == 1;
-        allow update: if sandboxActive() && areaAllowed('booking') && exists(gigPath()) && validDetails()
-          && request.resource.data.revision == resource.data.revision + 1;
+        allow get: if sandboxActive() && (areaAllowed('booking'));
+        allow create: if sandboxActive() && (!activeGigDeletion(deletionPath()) && areaAllowed('booking') && existsAfter(gigPath()) && validDetails() && request.resource.data.revision == 1);
+        allow update: if sandboxActive() && (!activeGigDeletion(deletionPath()) && areaAllowed('booking') && exists(gigPath()) && validDetails()
+          && request.resource.data.revision == resource.data.revision + 1);
+        allow delete: if sandboxActive() && (ownsGigDeletion(deletionPath()));
 
         function validAuthor() {
             let data = request.resource.data;
@@ -695,15 +777,19 @@ service cloud.firestore {
         }
 
         match /history/{entry} {
-          allow read: if sandboxActive() && areaAllowed('booking') && currentHistoryVersion() == '';
-          allow create: if sandboxActive() && activeHistoryVersion() == '' && gigAccess() && validAuthor() && validStatusEvent();
-          allow create: if sandboxActive() && activeHistoryVersion() == '' && areaAllowed('booking') && validAuthor() && validNote();
+          allow read: if sandboxActive() && ((areaAllowed('booking') && currentHistoryVersion() == '') || ownsGigDeletion(deletionPath()));
+          allow create: if sandboxActive() && (!activeGigDeletion(deletionPath()) && existsAfter(gigPath())
+            && getAfter(gigPath()).data.get('historyVersion', '') == '' && validAuthor()
+            && ((request.resource.data.type in ['status', 'gig'] && validStatusEvent() && gigAccess())
+              || (validNote() && areaAllowed('booking'))));
+          allow delete: if sandboxActive() && (ownsGigDeletion(deletionPath()));
         }
 
         match /restores/{version} {
-          allow create: if sandboxActive() && areaAllowed('booking') && version.size() == 36
+          allow list, delete: if sandboxActive() && (ownsGigDeletion(deletionPath()));
+          allow create: if sandboxActive() && (!activeGigDeletion(deletionPath()) && areaAllowed('booking') && version.size() == 36
             && request.resource.data.keys().hasOnly(['owner', 'createdAt'])
-            && request.resource.data.owner == request.auth.uid && request.resource.data.createdAt == request.time;
+            && request.resource.data.owner == request.auth.uid && request.resource.data.createdAt == request.time);
 
           match /history/{entry} {
             function stagedEntry() {
@@ -714,10 +800,12 @@ service cloud.firestore {
                 && data.author is string && data.author.size() <= 128 && data.authorName is string && data.authorName.size() <= 120
                 && data.createdAt is timestamp && data.get('text', '') is string && data.get('text', '').size() <= 6000;
             }
-            allow read: if sandboxActive() && areaAllowed('booking') && currentHistoryVersion() == version;
-            allow create: if sandboxActive() && areaAllowed('booking') && activeHistoryVersion() != version && stagedEntry();
-            allow create: if sandboxActive() && activeHistoryVersion() == version && gigAccess() && validAuthor() && validStatusEvent();
-            allow create: if sandboxActive() && activeHistoryVersion() == version && areaAllowed('booking') && validAuthor() && validNote();
+            allow read: if sandboxActive() && ((areaAllowed('booking') && currentHistoryVersion() == version) || ownsGigDeletion(deletionPath()));
+            allow create: if sandboxActive() && (!activeGigDeletion(deletionPath()) && areaAllowed('booking') && activeHistoryVersion() != version && stagedEntry());
+            allow create: if sandboxActive() && (!activeGigDeletion(deletionPath()) && activeHistoryVersion() == version && validAuthor()
+              && ((request.resource.data.type in ['status', 'gig'] && validStatusEvent() && gigAccess())
+                || (validNote() && areaAllowed('booking'))));
+            allow delete: if sandboxActive() && (ownsGigDeletion(deletionPath()));
           }
         }
       }
@@ -730,10 +818,10 @@ service cloud.firestore {
             && request.resource.data.revision is int;
         }
 
-        allow get: if sandboxActive() && areaAllowed('planer');
-        allow create: if sandboxActive() && areaAllowed('planer') && sandboxEditor() && validPlan() && request.resource.data.revision == 1;
-        allow update: if sandboxActive() && areaAllowed('planer') && sandboxEditor() && validPlan()
-          && request.resource.data.revision == resource.data.revision + 1;
+        allow get: if sandboxActive() && (areaAllowed('planer'));
+        allow create: if sandboxActive() && (areaAllowed('planer') && sandboxEditor() && validPlan() && request.resource.data.revision == 1);
+        allow update: if sandboxActive() && (areaAllowed('planer') && sandboxEditor() && validPlan()
+          && request.resource.data.revision == resource.data.revision + 1);
       }
     }
     // END GENERATED SANDBOX RULES

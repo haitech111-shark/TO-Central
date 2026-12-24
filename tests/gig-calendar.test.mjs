@@ -1,9 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { calendarTarget, needsCalendarSync, syncCalendarEvent } from '../public/gig-calendar.mjs';
+import { calendarTarget, needsCalendarSync, removeGigCalendarEvents, syncCalendarEvent } from '../public/gig-calendar.mjs';
 
 const config = { inquiries: 'inquiries', confirmed: 'confirmed' };
 const gig = { id: 'ad8de275-e866-46ef-a927-8fac23183916', title: 'Stadtfest', location: 'Marktplatz', date: '2027-12-31', status: 'inquiry', revision: 1 };
+
+test('deleting a gig removes linked events in both calendars and leaves other events intact', async () => {
+  const { calendar, entries } = calendarFixture();
+  for (const [target, events] of Object.entries(entries)) {
+    events.set(target, { id: target, extendedProperties: { shared: { toCentralGigId: gig.id } } });
+    events.set('other', { id: 'other', extendedProperties: { shared: { toCentralGigId: 'other' } } });
+  }
+  await removeGigCalendarEvents(calendar, gig.id, config);
+  await removeGigCalendarEvents(calendar, gig.id, config);
+  assert.deepEqual([...entries.inquiries.keys(), ...entries.confirmed.keys()], ['other', 'other']);
+});
 
 function calendarFixture() {
   const entries = { inquiries: new Map(), confirmed: new Map() };

@@ -2,7 +2,7 @@ import { demo } from './demo.mjs';
 import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overviewColumns, collectionSets, saveCollection, addSet, removeSet, markingId, markings } from './planner.mjs';
 import { makeOverviewPdf } from './overview-pdf.mjs';
 import { changeGigChecklist, gigChecklist, gigStatuses, prepareGig, preparePlanning, planningFields, statusHistory, nextGigAction } from './gigs.mjs';
-import { calendarTarget, needsCalendarSync, syncCalendarEvent } from './gig-calendar.mjs';
+import { calendarTarget, needsCalendarSync, removeGigCalendarEvents, syncCalendarEvent } from './gig-calendar.mjs';
 import { googleCalendar } from './google-calendar.mjs';
 import { areaNames, defaultAccess, canAccessArea } from './access.mjs';
 import { createGigBackup, readGigBackup } from './gig-backup.mjs';
@@ -1399,7 +1399,9 @@ function renderPlanningGig(gig) {
         <summary><strong>${html(historyTitle[entry.type] ?? entry.type)}</strong><small>${html(new Date(entry.createdAt).toLocaleString('de-DE'))} · ${html(entry.authorName)}</small></summary>
         <p>${html(entry.type === 'status' ? `${gigStatuses[entry.previousStatus] ?? 'Neu'} → ${gigStatuses[entry.status]}${entry.text ? '\n' + entry.text : ''}` : entry.text)}</p></details>`).join('') || '<p class="subtle">Es sind noch keine Historieneinträge vorhanden.</p>'}`
         : `<p role="status">${planningError ? 'Die Planungsdaten konnten nicht geladen werden.' : 'Planungsdaten werden geladen.'}</p>`}
-    </section></section>`;
+    </section>
+    <div class="actions">${button('Gig löschen', 'gig-delete', 'class="danger"')}</div>
+    </section>`;
   if (focusedTask) app.querySelector(`[data-gig-task="${focusedTask}"]`)?.focus({ preventScroll: true });
 }
 
@@ -1423,6 +1425,60 @@ function restoreLocalGigs(records) {
     throw error;
   }
   gigs = restored;
+}
+
+function deleteLocalGig(gig) {
+  const original = localStorage.getItem(gigStorageKey);
+  const stored = JSON.parse(original ?? '[]');
+  if (stored.find(item => item.id === gig.id)?.revision !== gig.revision) return 'changed';
+  const next = stored.filter(item => item.id !== gig.id);
+  const planning = JSON.parse(localStorage.getItem(planningStorageKey) ?? '{}');
+  delete planning[gig.id];
+  localStorage.setItem(gigStorageKey, JSON.stringify(next));
+  try { localStorage.setItem(planningStorageKey, JSON.stringify(planning)); }
+  catch (error) {
+    localStorage.setItem(gigStorageKey, original);
+    throw error;
+  }
+  gigs = next;
+  return 'deleted';
+}
+
+function confirmGigDeletion(gig) {
+  if (!areaAvailable('booking')) return;
+  const account = user;
+  const detail = 'Planungsdaten, Historie und Bandumfrage werden endgültig gelöscht.'
+    + (hosted && !sandboxMode ? ' Verknüpfte Termine werden aus den Bandkalendern entfernt.' : '');
+  confirmDeletion('Gig löschen', gig.title, detail, async () => {
+    if (user !== account || !areaAvailable('booking')) return false;
+    if (hosted && !sandboxMode && calendarConfig && !await connectGigCalendar()) {
+      throw new Error('Verbinde den Google-Kalender, damit die verknüpften Termine gelöscht werden können.');
+    }
+    let result;
+    try {
+      result = hosted ? await cloud.deleteGig(gig.id, gig.revision, async (current, config, checkLease) => {
+        if (!config && current.calendarSyncedRevision === undefined) return;
+        if (!config || !calendarToken) {
+          throw new Error('Verbinde die Bandkalender und versuche es erneut.', { cause: 'calendar-setup' });
+        }
+        try { await removeGigCalendarEvents(googleCalendar(calendarToken, checkLease), gig.id, config); }
+        catch (error) {
+          if (['unauthorized', 'forbidden'].includes(error.cause)) calendarToken = undefined;
+          throw new Error('Die Kalendertermine konnten nicht vollständig entfernt werden. Prüfe den Kalenderzugriff und versuche es erneut.', { cause: 'calendar-delete' });
+        }
+      }) : deleteLocalGig(gig);
+    } catch (error) {
+      if (['calendar-setup', 'calendar-delete'].includes(error.cause)) throw error;
+      throw new Error('Der Gig konnte nicht gelöscht werden. Bitte versuche es erneut.');
+    }
+    if (result === 'busy') throw new Error('Der Gig wird gerade abgeglichen oder gelöscht. Bitte versuche es gleich erneut.');
+    if (result === 'changed') throw new Error('Der Gig wurde inzwischen geändert. Schließe die Abfrage und prüfe den aktuellen Stand.');
+    if (result === 'too-large') throw new Error('Die Historie ist für das gemeinsame Löschen zu groß. Der Gig bleibt erhalten.');
+    if (user !== account) return;
+    location.hash = '#booking';
+    message(result === 'missing' ? 'Der Gig ist bereits gelöscht.' : 'Der Gig wurde gelöscht.');
+  });
+  dialog.dataset.area = 'gigs';
 }
 
 function openGigBackup() {
@@ -2143,6 +2199,11 @@ app.addEventListener('click', event => {
     }
     case 'gig-new': editGig(); break;
     case 'gig-backup': openGigBackup(); break;
+    case 'gig-delete': {
+      const gig = gigs?.find(item => item.id === control.closest('[data-gig-id]')?.dataset.gigId);
+      if (gig && currentPage === 'booking') confirmGigDeletion(gig);
+      break;
+    }
     case 'poll-participants': void editPollParticipants(); break;
     case 'poll-create': void startGigPoll(); break;
     case 'poll-vote': void editPollVote(); break;

@@ -10,6 +10,14 @@ export function needsCalendarSync(gig) {
     && gig.calendarSyncedRevision !== gig.revision;
 }
 
+export async function removeGigCalendarEvents(calendar, gigId, config) {
+  const calendarIds = [...new Set([config.inquiries, config.confirmed])];
+  const matches = await Promise.all(calendarIds.map(async id => ({ id, events: await calendar.find(id, gigId) })));
+  for (const { id, events } of matches) {
+    for (const event of events) await calendar.remove(id, event.id);
+  }
+}
+
 function allDayEvent(gig) {
   const end = new Date(gig.date + 'T00:00:00Z');
   end.setUTCDate(end.getUTCDate() + 1);

@@ -310,6 +310,57 @@ export async function connectPlan({ sandbox = false } = {}) {
       for (const record of snapshot.docs) result.push(await exportGig({ ...record.data(), id: record.id }));
       return result;
     },
+    async deleteGig(id, expectedRevision, clearCalendar) {
+      const owner = auth.currentUser.uid;
+      const token = crypto.randomUUID();
+      const lockRef = dataDoc('gigDeletion', id);
+      const gigRef = dataDoc('gigs', id);
+      const started = Date.now();
+      const current = await runTransaction(database, async transaction => {
+        const [gigSnapshot, lockSnapshot] = await Promise.all([transaction.get(gigRef), transaction.get(lockRef)]);
+        const gig = gigSnapshot.data();
+        if (!gig) return 'missing';
+        if (gig.revision !== expectedRevision) return 'changed';
+        if (fresh(gig.calendarSync) || lockSnapshot.data()?.startedAt?.toMillis() > Date.now() - 120000) return 'busy';
+        transaction.set(lockRef, { uid: owner, token, startedAt: serverTimestamp() });
+        return gig;
+      });
+      if (typeof current === 'string') return current;
+
+      let deleted = false;
+      try {
+        const details = planningRef(id);
+        const poll = dataDoc('gigPolls', id);
+        const [history, restores, reasons] = await Promise.all([
+          getDocsFromServer(historyRef(id)), getDocsFromServer(collection(details, 'restores')),
+          getDocsFromServer(collection(poll, 'reasons')),
+        ]);
+        const versions = new Set(restores.docs.map(record => record.id));
+        if (current.historyVersion) versions.add(current.historyVersion);
+        const olderHistory = await Promise.all([...versions].map(version => getDocsFromServer(historyRef(id, version))));
+        const references = [gigRef, details, poll, lockRef,
+          ...[history, restores, reasons, ...olderHistory].flatMap(snapshot => snapshot.docs.map(record => record.ref))];
+        if (references.length > 500) return 'too-large';
+        function checkLease() {
+          if (auth.currentUser?.uid !== owner || Date.now() - started > 105000) throw new Error('Gig deletion lease expired.');
+        }
+        checkLease();
+        if (!sandbox) await clearCalendar(current, (await getDocFromServer(calendarRef())).data(), checkLease);
+        checkLease();
+        await runTransaction(database, async transaction => {
+          if ((await transaction.get(lockRef)).data()?.token !== token) throw new Error('Gig deletion lease lost.');
+          for (const reference of references) transaction.delete(reference);
+        });
+        deleted = true;
+        return 'deleted';
+      } finally {
+        if (!deleted && auth.currentUser?.uid === owner) {
+          await runTransaction(database, async transaction => {
+            if ((await transaction.get(lockRef)).data()?.token === token) transaction.delete(lockRef);
+          }).catch(() => {});
+        }
+      }
+    },
     async restoreGig(record) {
       const { id, ...gig } = record.gig;
       const version = crypto.randomUUID();
