@@ -15,7 +15,7 @@ function allDayEvent(gig) {
   end.setUTCDate(end.getUTCDate() + 1);
   return {
     summary: gig.title,
-    location: gig.location,
+    location: [gig.location, gig.venueAddress].filter(Boolean).join(', '),
     start: { date: gig.date },
     end: { date: end.toISOString().split('T')[0] },
   };

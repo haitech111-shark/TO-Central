@@ -9,6 +9,7 @@ import {
 import { readPlan } from './planner.mjs';
 import { needsCalendarSync } from './gig-calendar.mjs';
 import { calendarEventsScope } from './google-calendar.mjs';
+import { statusHistory } from './gigs.mjs';
 
 export async function connectPlan() {
   const response = await fetch('/__/firebase/init.json');
@@ -28,6 +29,8 @@ export async function connectPlan() {
   const accessReference = doc(database, 'appSettings', 'areaAccess');
   const leaseMs = 90000;
   const fresh = record => record?.updatedAt?.toMillis() > Date.now() - leaseMs;
+  const historyEntry = data => ({ ...data, author: auth.currentUser.uid,
+    authorName: (auth.currentUser.displayName ?? 'Bandmitglied').slice(0, 120), createdAt: serverTimestamp() });
 
   return {
     observeUser: callback => onAuthStateChanged(auth, callback),
@@ -57,8 +60,36 @@ export async function connectPlan() {
       if (fresh(data?.calendarSync)) return 'calendar-busy';
       if (data) transaction.update(reference, gig);
       else transaction.set(reference, gig);
+      const event = statusHistory(gig, data);
+      if (event) transaction.set(doc(database, 'gigPlanning', id, 'history', `status-${gig.revision}`), historyEntry(event));
       return true;
     }),
+    watchGigPlanning(id, onChange, onError) {
+      let details, history;
+      const publish = () => { if (details && history) onChange({ details, history }); };
+      const unsubscribes = [
+        onSnapshot(doc(database, 'gigPlanning', id), { includeMetadataChanges: true }, snapshot => {
+          if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+          details = snapshot.data() ?? {};
+          publish();
+        }, onError),
+        onSnapshot(collection(database, 'gigPlanning', id, 'history'), { includeMetadataChanges: true }, snapshot => {
+          if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
+          history = snapshot.docs.map(record => ({ ...record.data(), id: record.id, createdAt: record.data().createdAt.toMillis() }));
+          publish();
+        }, onError),
+      ];
+      return () => unsubscribes.forEach(cancel => cancel());
+    },
+    saveGigPlanning: (id, details, expectedRevision, changes, eventId) => runTransaction(database, async transaction => {
+      const reference = doc(database, 'gigPlanning', id);
+      const current = (await transaction.get(reference)).data();
+      if ((current?.revision ?? 0) !== expectedRevision) return false;
+      transaction.set(reference, details);
+      transaction.set(doc(database, 'gigPlanning', id, 'history', eventId), historyEntry({ type: 'details', text: changes.join('\n') }));
+      return true;
+    }),
+    addGigNote: (id, eventId, type, text) => setDoc(doc(database, 'gigPlanning', id, 'history', eventId), historyEntry({ type, text })),
     beginCalendarSync: (id, token) => runTransaction(database, async transaction => {
       const reference = doc(database, 'gigs', id);
       const gig = (await transaction.get(reference)).data();

@@ -1,7 +1,7 @@
 import { demo } from './demo.mjs';
 import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overviewColumns, collectionSets, saveCollection, addSet, removeSet, markingId, markings } from './planner.mjs';
 import { makeOverviewPdf } from './overview-pdf.mjs';
-import { gigStatuses, prepareGig } from './gigs.mjs';
+import { gigStatuses, prepareGig, preparePlanning, planningFields, statusHistory, nextGigAction } from './gigs.mjs';
 import { needsCalendarSync, syncCalendarEvent } from './gig-calendar.mjs';
 import { googleCalendar } from './google-calendar.mjs';
 import { areaNames, defaultAccess, canAccessArea } from './access.mjs';
@@ -11,6 +11,7 @@ const dialog = document.querySelector('#dialog');
 const status = document.querySelector('#status');
 const storageKey = 'to-central-plan-v1';
 const gigStorageKey = 'to-central-gigs-v1';
+const planningStorageKey = 'to-central-gig-planning-v1';
 const plannerModeKey = 'to-central-planner-mode';
 const narrowScreen = matchMedia('(max-width: 580px), (max-width: 960px) and (hover: none) and (pointer: coarse)');
 let plannerModePreference;
@@ -76,6 +77,12 @@ let memberOrganization = false;
 let accessMatrix;
 let planReady = !hosted;
 let currentPage;
+let planningGigId;
+let planningData;
+let planningError = false;
+let stopWatchingPlanning;
+const collapsedHistory = new Set();
+let activeDictation;
 let ownAlias = '';
 let memberList;
 let presenceSession;
@@ -175,6 +182,7 @@ async function startHostedPlan() {
       stopWatching?.();
       stopWatching = undefined;
       stopWatchingGigs?.();
+      stopPlanning();
       stopWatchingGigs = undefined;
       stopCalendar();
       gigs = undefined;
@@ -429,6 +437,7 @@ function render() {
   const page = mobile && (route === 'home' || !route) ? 'home'
     : Object.hasOwn(visiblePages, route) ? route : fallback;
   currentPage = page;
+  if (page !== 'booking' || mobileRoute.get('gig') !== planningGigId) stopPlanning();
   const collections = plan.collections ?? [];
   if (page === 'planer') {
     const nextCollectionId = collections.find(collection => route === collectionRoute(collection.id))?.id ?? '';
@@ -930,6 +939,12 @@ function renderGigBoard() {
       ${hosted && gigError ? button('Erneut versuchen', 'gig-retry') : ''}`;
     return;
   }
+  const selectedId = currentPage === 'booking' ? new URLSearchParams(location.hash.split('?')[1]).get('gig') : null;
+  const selectedGig = gigs.find(gig => gig.id === selectedId);
+  if (selectedGig) {
+    renderPlanningGig(selectedGig);
+    return;
+  }
 
   const dateFormat = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeZone: 'UTC' });
   const dateLabel = value => {
@@ -948,10 +963,11 @@ function renderGigBoard() {
         ${cards.map(gig => `<article class="gig-card" data-gig-id="${html(gig.id)}">
           <h3>${html(gig.title)}</h3>
           <p>${dateLabel(gig.date)}${gig.location ? ` · ${html(gig.location)}` : ''}</p>
+          ${gig.venueAddress ? `<p>${html(gig.venueAddress)}</p>` : ''}
           ${gig.notes ? `<p class="gig-notes">${html(gig.notes)}</p>` : ''}
           ${hosted && calendarConfig && needsCalendarSync(gig) ? '<p>Kalenderabgleich ausstehend</p>' : ''}
           <div class="actions">
-            ${button('Bearbeiten', 'gig-edit', `aria-label="Gig bearbeiten: ${html(gig.title)}"`)}
+            ${currentPage === 'booking' ? `<a class="mobile-finish" href="#booking?gig=${encodeURIComponent(gig.id)}">Gig öffnen</a>` : button('Bearbeiten', 'gig-edit', `aria-label="Gig bearbeiten: ${html(gig.title)}"`)}
             ${hosted && calendarConfig && needsCalendarSync(gig) ? button('Kalender abgleichen', 'gig-calendar-sync',
               calendarSyncs.has(gig.id) || calendarConnecting ? 'disabled' : '') : ''}
           </div>
@@ -970,6 +986,175 @@ function renderGigBoard() {
     </select></label>
     <div class="gig-board">${groups || `<p>${gigs.length ? 'Für diesen Status gibt es keine Gigs.' : 'Hier erscheinen deine Gigs, sobald du die erste Anfrage erfasst hast.'}</p>`}</div>`;
 }
+
+function stopPlanning() {
+  stopWatchingPlanning?.();
+  stopWatchingPlanning = undefined;
+  planningGigId = undefined;
+  planningData = undefined;
+  planningError = false;
+  collapsedHistory.clear();
+}
+
+function localPlanning(gigId) {
+  const records = JSON.parse(localStorage.getItem(planningStorageKey) ?? '{}');
+  return records[gigId] ?? { details: {}, history: [] };
+}
+
+function saveLocalPlanning(gigId, data) {
+  const records = JSON.parse(localStorage.getItem(planningStorageKey) ?? '{}');
+  records[gigId] = data;
+  localStorage.setItem(planningStorageKey, JSON.stringify(records));
+}
+
+function localHistory(data, entry) {
+  data.history.push({ ...entry, id: id(), createdAt: Date.now(), authorName: 'Lokal' });
+}
+
+function renderPlanningGig(gig) {
+  if (planningGigId !== gig.id) {
+    stopPlanning();
+    planningGigId = gig.id;
+    if (hosted) {
+      const account = user;
+      stopWatchingPlanning = cloud.watchGigPlanning(gig.id, data => {
+        if (user !== account || planningGigId !== gig.id) return;
+        planningData = data;
+        refreshGigBoard();
+      }, () => {
+        if (user !== account || planningGigId !== gig.id) return;
+        planningData = undefined;
+        planningError = true;
+        refreshGigBoard();
+      });
+    } else planningData = localPlanning(gig.id);
+  }
+  const details = planningData?.details ?? {};
+  const date = gig.date ? new Date(gig.date + 'T00:00:00Z').toLocaleDateString('de-DE', { timeZone: 'UTC' }) : 'Offen';
+  const history = [...(planningData?.history ?? [])].sort((a, b) => b.createdAt - a.createdAt);
+  const historyTitle = { status: 'Statusänderung', gig: 'Gig-Daten geändert', note: 'Textnotiz', dictated: 'Sprachnotiz', details: 'Grunddaten geändert' };
+  const detailValue = value => html(value || '–');
+  app.innerHTML = `<section class="gig-workspace" data-gig-id="${html(gig.id)}">
+    <a class="mobile-back" href="#booking">‹ Gigplanung</a>
+    <header class="mobile-title"><div><h1>${html(gig.title)}</h1><p>${html(gigStatuses[gig.status])}</p></div>
+      ${button('Gig bearbeiten', 'gig-edit')}</header>
+    ${hosted && calendarConfig && needsCalendarSync(gig) ? button('Kalender abgleichen', 'gig-calendar-sync', calendarSyncs.has(gig.id) || calendarConnecting ? 'disabled' : '') : ''}
+    <section class="gig-detail-panel"><h2>Grunddaten</h2><dl class="gig-detail-grid">
+      <div><dt>Datum</dt><dd>${html(date)}</dd></div><div><dt>Veranstaltungsort</dt><dd>${detailValue(gig.location)}</dd></div>
+      <div><dt>Auftrittsadresse</dt><dd>${detailValue(gig.venueAddress)}</dd></div>
+      ${Object.entries(planningFields).filter(([field]) => field !== 'nextAction').map(([field, label]) =>
+        `<div><dt>${label}</dt><dd>${detailValue(details[field])}</dd></div>`).join('')}
+    </dl>${planningData ? button('Planungsdaten bearbeiten', 'gig-planning-edit') : ''}</section>
+    <section class="gig-detail-panel"><h2>Nächste Aktion</h2><p>${html(details.nextAction || nextGigAction[gig.status])}</p></section>
+    <section class="gig-detail-panel"><div class="panel-heading"><h2>Historie</h2>${planningData ? `<div class="actions">
+      ${button('Alles aufklappen', 'gig-history-expand')}${button('Alles zuklappen', 'gig-history-collapse')}</div>` : ''}</div>
+      ${planningData ? `<div class="actions gig-history-actions">${button('Textnotiz', 'gig-note', 'class="primary"')}${button('Sprachnotiz', 'gig-dictation')}</div>
+      ${history.map(entry => `<details class="gig-history-entry" data-history-id="${html(entry.id)}"${collapsedHistory.has(entry.id) ? '' : ' open'}>
+        <summary><strong>${html(historyTitle[entry.type] ?? entry.type)}</strong><small>${html(new Date(entry.createdAt).toLocaleString('de-DE'))} · ${html(entry.authorName)}</small></summary>
+        <p>${html(entry.type === 'status' ? `${gigStatuses[entry.previousStatus] ?? 'Neu'} → ${gigStatuses[entry.status]}${entry.text ? '\n' + entry.text : ''}` : entry.text)}</p></details>`).join('') || '<p class="subtle">Es sind noch keine Historieneinträge vorhanden.</p>'}`
+        : `<p role="status">${planningError ? 'Die Planungsdaten konnten nicht geladen werden.' : 'Planungsdaten werden geladen.'}</p>`}
+    </section></section>`;
+}
+
+function editGigPlanning(gig) {
+  if (!planningData) return;
+  const account = user;
+  const existing = planningData.details;
+  const eventId = id();
+  form('Planungsdaten bearbeiten', Object.entries(planningFields).map(([field, label]) =>
+    `<label>${label}<textarea name="${field}" maxlength="400" rows="2">${html(existing[field] ?? '')}</textarea></label>`).join(''), async values => {
+    const { details, changes, error } = preparePlanning(Object.fromEntries(values), existing);
+    if (error) throw new Error('Bitte prüfe die Länge der Angaben.');
+    if (!changes.length) return;
+    if (user !== account) return false;
+    if (hosted) {
+      if (!await cloud.saveGigPlanning(gig.id, details, existing.revision ?? 0, changes, eventId)) throw new Error('Die Daten wurden inzwischen geändert. Öffne das Formular erneut.');
+    } else {
+      const data = localPlanning(gig.id);
+      if ((data.details.revision ?? 0) !== (existing.revision ?? 0)) throw new Error('Die Daten wurden inzwischen geändert. Öffne das Formular erneut.');
+      data.details = details;
+      localHistory(data, { type: 'details', text: changes.join('\n') });
+      saveLocalPlanning(gig.id, data);
+      planningData = data;
+      refreshGigBoard();
+    }
+    message('Planungsdaten gespeichert.');
+  });
+  dialog.dataset.area = 'gigs';
+}
+
+function editGigNote(gig, dictated = false) {
+  const account = user;
+  const eventId = id();
+  const element = form(dictated ? 'Sprachnotiz' : 'Textnotiz', `<label>Notiz<textarea name="text" maxlength="5000" rows="6" required></textarea></label>
+    ${dictated ? '<button type="button" id="start-dictation">Diktat starten</button><p class="subtle" id="dictation-status">Du kannst auch die Diktierfunktion deiner Tastatur nutzen.</p>' : ''}`, async values => {
+    const text = values.get('text').trim();
+    if (!text || text.length > 5000) throw new Error('Bitte gib einen gültigen Notiztext ein.');
+    if (user !== account) return false;
+    const type = dictated ? 'dictated' : 'note';
+    if (hosted) await cloud.addGigNote(gig.id, eventId, type, text);
+    else {
+      const data = localPlanning(gig.id);
+      localHistory(data, { type, text });
+      saveLocalPlanning(gig.id, data);
+      planningData = data;
+      refreshGigBoard();
+    }
+    message('Notiz gespeichert.');
+  });
+  dialog.dataset.area = 'gigs';
+  if (dictated) element.querySelector('#start-dictation').onclick = () => startDictation(element);
+}
+
+function startDictation(element) {
+  const SpeechRecognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
+  const status = element.querySelector('#dictation-status');
+  const control = element.querySelector('#start-dictation');
+  if (!SpeechRecognition) { status.textContent = 'Dieser Browser unterstützt kein direktes Diktat. Nutze das Mikrofon deiner Tastatur.'; return; }
+  if (activeDictation) { activeDictation.stop(); return; }
+  const recognition = new SpeechRecognition();
+  recognition.lang = 'de-DE';
+  recognition.continuous = true;
+  let failed = false;
+  const submit = element.querySelector('[type=submit]');
+  recognition.onresult = event => {
+    if (!element.isConnected || activeDictation !== recognition) return;
+    for (let index = event.resultIndex; index < event.results.length; index++) {
+      if (!event.results[index].isFinal) continue;
+      const field = element.elements.text;
+      field.value = `${field.value}${field.value ? ' ' : ''}${event.results[index][0].transcript}`.slice(0, 5000);
+    }
+  };
+  recognition.onerror = () => {
+    failed = true;
+    status.textContent = 'Diktat nicht verfügbar. Du kannst den Text eintippen oder die Tastatur verwenden.';
+  };
+  recognition.onend = () => {
+    if (activeDictation === recognition) activeDictation = undefined;
+    control.textContent = 'Diktat starten';
+    submit.disabled = false;
+    if (!failed) status.textContent = 'Diktat beendet. Du kannst den erkannten Text vor dem Speichern bearbeiten.';
+  };
+  try {
+    recognition.start();
+    activeDictation = recognition;
+    submit.disabled = true;
+    control.textContent = 'Diktat beenden';
+    status.textContent = 'Diktat läuft. Prüfe den erkannten Text vor dem Speichern.';
+  } catch { status.textContent = 'Diktat konnte nicht gestartet werden.'; }
+}
+
+dialog.addEventListener('close', () => {
+  activeDictation?.abort();
+  activeDictation = undefined;
+});
+
+app.addEventListener('toggle', event => {
+  if (!event.target.matches('.gig-history-entry')) return;
+  const entry = event.target.dataset.historyId;
+  if (event.target.open) collapsedHistory.delete(entry);
+  else collapsedHistory.add(entry);
+}, true);
 
 function stopCalendar() {
   stopWatchingCalendarConfig?.();
@@ -1004,7 +1189,7 @@ function isGigPage() {
 }
 
 function refreshGigBoard() {
-  if (isGigPage() && accessState === 'ready') renderGigBoard();
+  if (isGigPage() && (!hosted || accessState === 'ready')) renderGigBoard();
 }
 
 async function connectGigCalendar() {
@@ -1076,9 +1261,10 @@ function editGig(existing) {
     <label>Name<input name="title" maxlength="120" required value="${html(existing?.title ?? '')}"></label>
     <label>Datum (optional)<input name="date" type="date" min="1000-01-01" max="9999-12-31" value="${html(existing?.date ?? '')}"></label>
     <label>Veranstaltungsort (optional)<input name="location" maxlength="160" value="${html(existing?.location ?? '')}"></label>
+    <label>Auftrittsadresse (optional)<textarea name="venueAddress" maxlength="400" rows="2">${html(existing?.venueAddress ?? '')}</textarea></label>
     ${existing ? `<label>Status<select name="status">${Object.entries(gigStatuses).map(([status, title]) =>
       `<option value="${status}"${status === existing.status ? ' selected' : ''}>${title}</option>`).join('')}</select></label>` : ''}
-    <label>Notizen (optional)<textarea name="notes" maxlength="2000" rows="4">${html(existing?.notes ?? '')}</textarea></label>`, async values => {
+    <label>Bandinterne Notizen (optional)<textarea name="notes" maxlength="2000" rows="4">${html(existing?.notes ?? '')}</textarea></label>`, async values => {
     const { gig, error } = prepareGig(Object.fromEntries(values), existing);
     if (error === 'date') throw new Error('Bitte gib ein gültiges Datum ein.');
     if (error) throw new Error('Bitte prüfe Name, Status und Länge der Angaben.');
@@ -1093,7 +1279,16 @@ function editGig(existing) {
         const current = JSON.parse(localStorage.getItem(gigStorageKey) ?? '[]');
         saved = (current.find(item => item.id === gigId)?.revision ?? 0) === expectedRevision;
         const next = saved ? [...current.filter(item => item.id !== gigId), { ...gig, id: gigId }] : current;
-        if (saved) localStorage.setItem(gigStorageKey, JSON.stringify(next));
+        if (saved) {
+          localStorage.setItem(gigStorageKey, JSON.stringify(next));
+          const event = statusHistory(gig, existing);
+          if (event) {
+            const data = localPlanning(gigId);
+            localHistory(data, event);
+            saveLocalPlanning(gigId, data);
+            if (planningGigId === gigId) planningData = data;
+          }
+        }
         gigs = next;
       }
     } catch {
@@ -1501,6 +1696,19 @@ app.addEventListener('click', event => {
       if (gig) editGig(gig);
       break;
     }
+    case 'gig-planning-edit':
+    case 'gig-note':
+    case 'gig-dictation': {
+      const gig = gigs?.find(item => item.id === control.closest('[data-gig-id]')?.dataset.gigId);
+      if (!gig || currentPage !== 'booking') break;
+      if (control.dataset.action === 'gig-planning-edit') editGigPlanning(gig);
+      else editGigNote(gig, control.dataset.action === 'gig-dictation');
+      break;
+    }
+    case 'gig-history-expand':
+    case 'gig-history-collapse':
+      for (const entry of app.querySelectorAll('.gig-history-entry')) entry.open = control.dataset.action === 'gig-history-expand';
+      break;
     case 'claim-editor':
       if (editorUid !== user?.uid) {
         void presenceSession?.takeOver().catch(() => message('Die Bearbeitung konnte nicht übernommen werden.'));

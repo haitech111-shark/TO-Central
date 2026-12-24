@@ -100,4 +100,27 @@ await request('GET', 'gigs/first', organization, undefined, 200);
 await request('GET', 'plans/band', organization, undefined, 403);
 await request('GET', 'appSettings/areaAccess', member, undefined, 200);
 await request('GET', 'appSettings/areaAccess', outsider, undefined, 403);
-console.log('Gig and calendar rules: membership, setup, sync locking and updates verified.');
+
+matrix.writes[0].update.fields.member.arrayValue.values = [{ stringValue: 'gigs' }];
+await request('POST', ':commit', admin, matrix, 200);
+const privateDetails = { customer: 'Kunde', customerAddress: '', billingAddress: 'Rechnungsadresse', price: '1500 EUR', nextAction: '', revision: 1 };
+await request('PATCH', 'gigPlanning/first', member, privateDetails, 403);
+await request('PATCH', 'gigPlanning/first', organization, privateDetails, 200);
+await request('GET', 'gigPlanning/first', member, undefined, 403);
+await request('GET', 'gigPlanning/first', organization, undefined, 200);
+const historyRoot = `projects/${project}/databases/(default)/documents/gigPlanning/first/history`;
+const historyWrite = (id, values) => ({ update: { name: `${historyRoot}/${id}`, fields: fields(values) },
+  updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }] });
+const note = { writes: [historyWrite('note-1', { type: 'note', text: 'Price negotiation', author: 'test-organization', authorName: 'Orga' })] };
+await request('POST', ':commit', organization, note, 200);
+await request('GET', 'gigPlanning/first/history', member, undefined, 403);
+await request('GET', 'gigPlanning/first/history/note-1', member, undefined, 403);
+await request('GET', 'gigPlanning/first/history/note-1', organization, undefined, 200);
+await request('POST', ':commit', member, { writes: [historyWrite('note-2', { type: 'note', text: 'Unauthorized', author: 'test-member', authorName: 'Member' })] }, 403);
+const statusEvent = historyWrite('status-4', { type: 'status', previousStatus: 'declined', status: 'confirmed', revision: 4, author: 'test-member', authorName: 'Member' });
+await request('POST', ':commit', member, { writes: [statusEvent] }, 403);
+await request('POST', ':commit', member, { writes: [{ update: { name: documentName, fields: fields({ status: 'confirmed', revision: 4 }) },
+  updateMask: { fieldPaths: ['status', 'revision'] } }, statusEvent] }, 200);
+await request('GET', 'gigPlanning/first/history/status-4', organization, undefined, 200);
+await request('GET', 'gigPlanning/first/history/status-4', member, undefined, 403);
+console.log('Gig, calendar and private planning rules verified.');
