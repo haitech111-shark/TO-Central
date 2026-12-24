@@ -111,3 +111,13 @@ Eine UID-Freigabe lässt sich bei Bedarf weiterhin so einrichten:
 Prüfe den Zugriff mit einem freigeschalteten Konto, bevor du die echte Setliste über **Import / Sicherung** als gemeinsamen Bandplan hochlädst. Ein Import ersetzt den gemeinsamen Plan.
 
 Änderungen werden mit einer Versionsprüfung gespeichert. Wenn sich der Plan inzwischen geändert hat, lädt die App den neueren Stand und die Änderung kann erneut ausgeführt werden. Der lokale Testmodus unter `localhost` arbeitet weiterhin mit dem Browser-Speicher. Die Lead-Sheet-Verwaltung bleibt dort verfügbar.
+## Produktionsbackups in Google Drive
+
+Die App speichert benannte JSON-Sicherungen im privaten Ordner `22_Backups` des Google-Kontos `toern.on.band@gmail.com`. Die Sicherung enthält den gemeinsamen Setlistenplan, Gig-Karten, vertrauliche Planungsdaten und die aktive Historie, Bandumfragen einschließlich Antworten und Begründungen sowie Kalender- und Umfragekonfiguration. Konten, Rollen, Testdaten, lokale Lead-Sheet-Dateien und Einträge in Google Kalender bleiben außerhalb dieser Datensicherung.
+
+1. Im Google-Cloud-Projekt `to-zentrale` die Google Drive API und Google Picker API aktivieren. Wenn der Firebase-Browserschlüssel eingeschränkt ist, Google Picker API erlauben und bei Website-Einschränkungen die Hosting-Domain und `https://docs.google.com/*` für Picker zulassen. Bestehende Firebase-Freigaben des Schlüssels beibehalten. Bei einem OAuth-Zustimmungsbildschirm im Testmodus das Bandkonto als Testnutzer hinterlegen.
+2. Dem Bandkonto in TO-Central die Rolle Administrator zuweisen. Den Drive-Ordner `22_Backups` privat halten.
+3. In der Produktivumgebung mit dem Bandkonto anmelden, **Backups → Google Drive verbinden** wählen und den vorhandenen Ordner im Google Picker auswählen. Die App fragt nur nach dateibezogenem Zugriff über `drive.file`.
+4. **Backup speichern** öffnet die Namenseingabe. Zum Wiederherstellen eine Zeile anhand von Name, Datum und Uhrzeit auswählen und **Backup laden** bestätigen.
+
+Eine Wiederherstellung ersetzt die gesicherten Produktionsbereiche in einer Firestore-Transaktion. Sie unterstützt bis zu 499 betroffene Datendokumente einschließlich Historie und Umfragen, abhängig vom Firestore-Transaktionsgrößenlimit. Während der Wiederherstellung sollten keine parallelen Änderungen erfolgen. Bereits bestehende Termine zu entfernten Gigs bei Bedarf in Google Kalender bereinigen.

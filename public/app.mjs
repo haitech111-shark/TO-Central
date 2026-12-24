@@ -6,6 +6,7 @@ import { calendarTarget, needsCalendarSync, syncCalendarEvent } from './gig-cale
 import { googleCalendar } from './google-calendar.mjs';
 import { areaNames, defaultAccess, canAccessArea } from './access.mjs';
 import { createGigBackup, readGigBackup } from './gig-backup.mjs';
+import { createBackupsView } from './backups-view.mjs';
 import { pollDateLabel, pollShareText } from './gig-poll.mjs';
 import { sandboxGig, sandboxHistory, sandboxPlanning } from './sandbox.mjs';
 
@@ -498,6 +499,8 @@ function openSandboxRefresh() {
   dialog.dataset.area = 'gigs';
 }
 
+let backupsView;
+
 function render() {
   const mobile = plannerMode() === 'mobile';
   document.body.dataset.plannerMode = mobile ? 'mobile' : 'desktop';
@@ -506,6 +509,7 @@ function render() {
   bottomNav.hidden = true;
   document.querySelector('.brand').href = mobile ? '#home' : '#planer';
   if (hosted && accessState !== 'ready') {
+    backupsView = undefined;
     document.querySelector('#navigation').replaceChildren();
     renderAccess();
     return;
@@ -525,6 +529,7 @@ function render() {
   const visiblePages = Object.fromEntries(Object.entries(pages).filter(([page]) =>
     areaAvailable(page)));
   if (!sandboxMode && memberAdmin) visiblePages.mitglieder = 'Mitglieder verwalten';
+  if (hosted && !sandboxMode && memberAdmin) visiblePages.backups = 'Backups';
   const fallback = areaAvailable('planer') ? 'planer' : Object.keys(visiblePages)[0];
   const page = route === 'umfrage' ? 'umfrage' : mobile && (route === 'home' || !route) ? 'home'
     : Object.hasOwn(visiblePages, route) ? route : fallback;
@@ -565,6 +570,11 @@ function render() {
     }
   }
   if (!page) { app.innerHTML = '<p>Für dieses Konto sind keine Bereiche freigegeben.</p>'; return; }
+  if (page === 'backups') {
+    if (backupsView?.account !== user) backupsView = createBackupsView({ cloud, account: user, html });
+    backupsView.render(app);
+    return;
+  }
   if (page === 'umfrage') { renderPoll(pollId); return; }
   if (page === 'mitglieder') {
     renderMembers();
@@ -670,7 +680,7 @@ function render() {
 
 const mobileIcons = {
   home: '▦', planer: '☷', repertoire: '♫', leadsheets: '▤', gigs: '▣',
-  booking: '✉', technik: '⚙', promo: '◇', finanzen: '€', mitglieder: '◎',
+  booking: '✉', technik: '⚙', promo: '◇', finanzen: '€', mitglieder: '◎', backups: '↓',
 };
 
 function mobileRouteFor(view, setId, collectionId = selectedCollectionId) {
@@ -697,7 +707,7 @@ function renderMobileNavigation(nav, page, view) {
 }
 
 function renderMobileHome(visiblePages) {
-  const available = new Set(['planer', 'leadsheets', 'mitglieder', 'gigs', 'booking']);
+  const available = new Set(['planer', 'leadsheets', 'mitglieder', 'gigs', 'booking', 'backups']);
   app.innerHTML = `<div class="mobile-screen">
     <header class="mobile-title"><div><h1>Menü</h1></div></header>
     <div class="mobile-home-grid">

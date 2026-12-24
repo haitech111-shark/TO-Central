@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createProductionBackup, readProductionBackup } from '../public/production-backup.mjs';
+
+test('production backups round-trip private gig history and open and completed polls', () => {
+  const documents = new Map([
+    ['gigs/summer', { title: 'Summer festival' }],
+    ['gigPlanning/summer', { price: '1200 EUR' }],
+    ['gigPlanning/summer/history/one', { createdAt: 1700000000000, text: 'Private note' }],
+    ['gigPolls/summer', { completedAt: null, createdAt: 1700000000000 }],
+    ['gigPolls/summer/reasons/voter@example.test', { text: 'Unavailable' }],
+    ['gigs/winter', { title: 'Winter festival' }],
+    ['gigPolls/winter', { completedAt: 1700000000000 }],
+  ]);
+  assert.deepEqual(readProductionBackup(JSON.parse(JSON.stringify(createProductionBackup(documents)))), documents);
+});
+
+test('production backups refuse paths outside backup scope and orphan records', () => {
+  for (const path of ['memberEmails/user@example.test', 'sandboxData/id/gigs/summer',
+    'gigPlanning/summer/history/one', 'plans/band/extra/path', 'gigs/..']) {
+    assert.throws(() => readProductionBackup(createProductionBackup([[path, {}]])));
+  }
+});

@@ -381,6 +381,44 @@ service cloud.firestore {
         && request.resource.data.revision == resource.data.revision + 1;
     }
 
+    function backupOperator() {
+      return membershipAdmin() && verifiedEmail() && request.auth.token.email.lower() == 'toern.on.band@gmail.com';
+    }
+
+    function restoringProductionBackup() {
+      let receipt = /databases/$(database)/documents/backupOperations/productionRestore;
+      return backupOperator() && getAfter(receipt).data.restoredAt == request.time;
+    }
+
+    match /backupOperations/productionRestore {
+      allow create, update: if backupOperator()
+        && request.resource.data.keys().hasOnly(['restoredAt'])
+        && request.resource.data.restoredAt == request.time;
+    }
+
+    match /plans/band {
+      allow write: if restoringProductionBackup();
+    }
+    match /gigs/{id} {
+      allow write: if restoringProductionBackup();
+    }
+    match /gigPlanning/{id} {
+      allow write: if restoringProductionBackup();
+      match /history/{entry} {
+        allow read: if backupOperator();
+        allow write: if restoringProductionBackup();
+      }
+    }
+    match /gigPolls/{id} {
+      allow write: if restoringProductionBackup();
+      match /reasons/{voter} {
+        allow write: if restoringProductionBackup();
+      }
+    }
+    match /gigSettings/{setting} {
+      allow write: if setting in ['calendars', 'pollParticipants'] && restoringProductionBackup();
+    }
+
     // BEGIN GENERATED SANDBOX RULES
     // Run node scripts/sync-sandbox-rules.mjs after changing the production data rules.
     function sandboxPointer() {

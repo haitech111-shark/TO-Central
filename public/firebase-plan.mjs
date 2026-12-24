@@ -12,6 +12,20 @@ import { calendarEventsScope } from './google-calendar.mjs';
 import { changeGigChecklist, statusHistory } from './gigs.mjs';
 import { changePoll, createPoll } from './gig-poll.mjs';
 import { sandboxGig, sandboxHistory, sandboxPlanning, sandboxReason } from './sandbox.mjs';
+import { backupTimestampFields, createProductionBackup, readProductionBackup } from './production-backup.mjs';
+
+function packBackupDocument(source) {
+  const { calendarSync, historyVersion, ...data } = source;
+  for (const field of backupTimestampFields) {
+    if (data[field] instanceof Timestamp) data[field] = data[field].toMillis();
+  }
+  return data;
+}
+
+function compareBackupDocument(data) {
+  return JSON.stringify(data, (_key, value) => value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+}
 
 export async function connectPlan({ sandbox = false } = {}) {
   const response = await fetch('/__/firebase/init.json');
@@ -129,8 +143,80 @@ export async function connectPlan({ sandbox = false } = {}) {
     return gigs.size;
   }
 
+  async function productionDocuments(forRestore = false) {
+    productionOnly();
+    const records = new Map();
+    function include(snapshot, path = snapshot.ref.path) {
+      if (!snapshot.exists()) return;
+      records.set(path, packBackupDocument(snapshot.data()));
+    }
+    const [setlist, gigs, participants, calendars] = await Promise.all([
+      getDocFromServer(planReference()), getDocsFromServer(dataCollection('gigs')),
+      getDocFromServer(pollSettings()), getDocFromServer(calendarRef()),
+    ]);
+    for (const snapshot of [setlist, participants, calendars]) include(snapshot);
+    for (const gig of gigs.docs) {
+      const { historyVersion, calendarSync } = gig.data();
+      if (forRestore && fresh(calendarSync)) throw new Error('A calendar update is in progress.');
+      include(gig);
+      const [details, history, poll] = await Promise.all([
+        getDocFromServer(planningRef(gig.id)), getDocsFromServer(historyRef(gig.id, forRestore ? undefined : historyVersion)),
+        getDocFromServer(dataDoc('gigPolls', gig.id)),
+      ]);
+      include(details);
+      include(poll);
+      for (const event of history.docs) include(event, `gigPlanning/${gig.id}/history/${event.id}`);
+      if (poll.exists()) {
+        const reasons = await getDocsFromServer(dataCollection('gigPolls', gig.id, 'reasons'));
+        for (const reason of reasons.docs) include(reason);
+      }
+    }
+    return records;
+  }
+
   return {
     observeUser: callback => onAuthStateChanged(auth, callback),
+    async authorizeDrive() {
+      productionOnly();
+      if (auth.currentUser?.email?.toLowerCase() !== 'toern.on.band@gmail.com') {
+        throw new Error('Sign in to TO-Central with the band account.');
+      }
+      const provider = new GoogleAuthProvider();
+      provider.addScope('https://www.googleapis.com/auth/drive.file');
+      const result = await reauthenticateWithPopup(auth.currentUser, provider);
+      const token = GoogleAuthProvider.credentialFromResult(result)?.accessToken;
+      if (!token) throw new Error('Drive authorization unavailable.');
+      return { token, apiKey: config.apiKey, appId: config.messagingSenderId ?? '188456451809' };
+    },
+    async exportProduction() {
+      return createProductionBackup(await productionDocuments());
+    },
+    async restoreProduction(backup) {
+      const next = readProductionBackup(backup);
+      const current = await productionDocuments(true);
+      const paths = [...new Set([...current.keys(), ...next.keys()])];
+      if (paths.length >= 500) throw new Error('This backup exceeds the atomic restore limit of 499 data documents.');
+      await runTransaction(database, async transaction => {
+        const references = paths.map(path => doc(database, path));
+        const snapshots = await Promise.all(references.map(reference => transaction.get(reference)));
+        for (const [index, path] of paths.entries()) {
+          const previous = snapshots[index].data();
+          if (fresh(previous?.calendarSync) || compareBackupDocument(previous && packBackupDocument(previous))
+            !== compareBackupDocument(current.get(path))) throw new Error('Production data changed during restore.');
+          if (!next.has(path)) {
+            transaction.delete(references[index]);
+            continue;
+          }
+          const restored = { ...next.get(path) };
+          for (const field of backupTimestampFields) {
+            if (restored[field] != null) restored[field] = Timestamp.fromMillis(restored[field]);
+          }
+          if (restored.revision !== undefined) restored.revision = Math.max(restored.revision, previous?.revision ?? 0) + 1;
+          transaction.set(references[index], restored);
+        }
+        transaction.set(doc(database, 'backupOperations', 'productionRestore'), { restoredAt: serverTimestamp() });
+      });
+    },
     async initializeSandbox() {
       sandboxGeneration = (await getDocFromServer(sandboxPointer)).data()?.generation;
       return sandboxGeneration;

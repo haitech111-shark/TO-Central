@@ -96,6 +96,13 @@ button.danger { color: #a32025; border-color: #b65458; }
 button.danger:hover { background: #fcecec; border-color: #a32025; }
 :focus-visible { outline: 3px solid #428a68; outline-offset: 3px; }
 .actions { display: flex; flex-wrap: wrap; gap: .45rem; align-items: center; }
+.backup-files { display: grid; gap: .35rem; padding: .65rem; }
+.backup-file { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .65rem; align-items: center; padding: .5rem; cursor: pointer; }
+.backup-file strong { overflow-wrap: anywhere; }
+.backup-file input { width: auto; }
+.backup-file:has(input:checked) { background: color-mix(in srgb, currentColor 8%, transparent); }
+[data-planner-mode="mobile"] .backup-file { grid-template-columns: auto minmax(0, 1fr); min-height: 3rem; }
+[data-planner-mode="mobile"] .backup-file time { grid-column: 2; }
 .collection-controls { max-width: 94rem; margin: 0 auto 1rem; }
 .collection-controls select { max-width: 100%; }
 .board { display: grid; grid-template-columns: minmax(15rem, 1fr) minmax(0, 3.5fr); gap: 1rem; align-items: start; }

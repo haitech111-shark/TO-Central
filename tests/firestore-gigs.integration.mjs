@@ -321,4 +321,15 @@ await request('POST', ':commit', admin, sandboxDescriptor(newGeneration), 200);
 await request('POST', ':commit', admin, activateSandbox(newGeneration), 200);
 await request('GET', `${sandboxRoot}/gigs/first`, member, undefined, 403);
 await request('PATCH', `${sandboxRoot}/gigs/first`, member, { ...gig, revision: 3 }, 403);
-console.log('Production and sandbox rules verified, including poll isolation and replacement of the active snapshot.');
+const bandEmail = 'toern.on.band@gmail.com';
+const bandAdmin = memberToken('test-band-admin', bandEmail);
+await request('PATCH', 'memberEmails/' + bandEmail, 'owner', { role: 'admin', enabled: true }, 200);
+const restoreReceipt = { update: { name: prefix + '/backupOperations/productionRestore' },
+  updateTransforms: [{ fieldPath: 'restoredAt', setToServerValue: 'REQUEST_TIME' }] };
+const restoreWrites = { writes: [{ delete: prefix + '/gigs/first' }, restoreReceipt] };
+await request('POST', ':commit', member, restoreWrites, 403);
+await request('POST', ':commit', admin, restoreWrites, 403);
+await request('POST', ':commit', bandAdmin, { writes: [restoreWrites.writes[0]] }, 403);
+await request('POST', ':commit', bandAdmin, restoreWrites, 200);
+await request('GET', 'gigs/first', member, undefined, 404);
+console.log('Production, sandbox and backup restore authorization verified.');
