@@ -1,0 +1,52 @@
+import { gigStatuses, planningFields, prepareGig } from './gigs.mjs';
+
+const format = 'to-central-gigs';
+const eventTypes = new Set(['status', 'gig', 'note', 'dictated', 'details']);
+const validId = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(value);
+const validText = (value, max) => typeof value === 'string' && value.length <= max;
+
+function readHistory(entry) {
+  if (!eventTypes.has(entry?.type) || !validText(entry.authorName, 120)
+    || !validText(entry.author ?? '', 128) || !Number.isFinite(entry.createdAt)
+    || entry.createdAt < -62135596800000 || entry.createdAt >= 253402300800000) throw new Error('Invalid history entry.');
+  const { type, authorName, createdAt, author = '' } = entry;
+  const result = { type, author, authorName, createdAt };
+  if (type === 'status' || type === 'gig') {
+    if (!Object.hasOwn(gigStatuses, entry.status) || (entry.previousStatus !== '' && !Object.hasOwn(gigStatuses, entry.previousStatus))
+      || !Number.isSafeInteger(entry.revision) || entry.revision < 1) throw new Error('Invalid history status.');
+    Object.assign(result, { status: entry.status, previousStatus: entry.previousStatus, revision: entry.revision });
+  }
+  if (entry.text !== undefined) {
+    if (!validText(entry.text, 6000)) throw new Error('Invalid history text.');
+    result.text = entry.text;
+  } else if (type !== 'status') throw new Error('Missing history text.');
+  return result;
+}
+
+export function readGigBackup(value) {
+  if (value?.format !== format || value.version !== 1 || !Array.isArray(value.gigs)) throw new Error('Unsupported gig backup.');
+  const ids = new Set();
+  return value.gigs.map(record => {
+    const source = record?.gig;
+    if (!validId(source?.id) || ids.has(source.id) || !Object.hasOwn(gigStatuses, source.status)
+      || !record.details || typeof record.details !== 'object' || Array.isArray(record.details) || !Array.isArray(record.history)) {
+      throw new Error('Invalid gig backup entry.');
+    }
+    ids.add(source.id);
+    const { id, title, notes, date, location, status, venueAddress = '' } = source;
+    if (![title, notes, date, location, venueAddress].every(field => typeof field === 'string')) throw new Error('Invalid gig fields.');
+    const validated = prepareGig({ title, notes, date, location, status, venueAddress }, { revision: 0 });
+    if (validated.error) throw new Error('Invalid gig fields.');
+    const details = Object.fromEntries(Object.keys(planningFields).map(field => {
+      const fieldValue = record.details[field] ?? '';
+      if (!validText(fieldValue, 400)) throw new Error('Invalid planning details.');
+      return [field, fieldValue];
+    }));
+    const { revision, ...gig } = validated.gig;
+    return { gig: { id, ...gig }, details, history: record.history.map(readHistory) };
+  });
+}
+
+export function createGigBackup(gigs) {
+  return { format, version: 1, gigs: readGigBackup({ format, version: 1, gigs }) };
+}

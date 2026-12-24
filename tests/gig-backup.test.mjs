@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createGigBackup, readGigBackup } from '../public/gig-backup.mjs';
+
+const gig = { id: 'existing-gig', title: 'Stadtfest', date: '2027-06-21', location: 'Marktplatz', venueAddress: '', notes: '', status: 'confirmed',
+  revision: 45, calendarSyncedRevision: 44, historyVersion: 'old-version' };
+const note = { type: 'dictated', createdAt: 1760000000000, author: 'original-user', authorName: 'Band-Orga', text: 'Bitte zurückrufen.' };
+
+test('gig backup preserves private details and history but excludes live synchronization fields', () => {
+  const record = { gig, details: { price: '1.500 €', billingAddress: 'Rechnungsadresse', revision: 3 }, history: [note] };
+  const [restored] = readGigBackup(JSON.parse(JSON.stringify(createGigBackup([record]))));
+  assert.equal(restored.gig.status, gig.status);
+  assert.equal(restored.gig.id, gig.id);
+  assert.equal(restored.details.price, '1.500 €');
+  assert.equal(restored.details.billingAddress, 'Rechnungsadresse');
+  assert.deepEqual(restored.history, [note]);
+  for (const key of ['revision', 'calendarSyncedRevision', 'historyVersion']) assert.equal(Object.hasOwn(restored.gig, key), false);
+});
+
+test('invalid and duplicate gig entries are rejected before restore', () => {
+  const record = { gig, details: {}, history: [] };
+  assert.throws(() => createGigBackup([record, record]), /Invalid gig backup entry/);
+  assert.throws(() => createGigBackup([{ ...record, gig: { ...gig, date: '2027-02-29' } }]), /Invalid gig fields/);
+  assert.throws(() => createGigBackup([{ ...record, history: [{ ...note, createdAt: 'bad' }] }]), /Invalid history entry/);
+  assert.throws(() => readGigBackup({ version: 1, songs: [], sets: [] }), /Unsupported gig backup/);
+});

@@ -5,6 +5,7 @@ import { gigStatuses, prepareGig, preparePlanning, planningFields, statusHistory
 import { needsCalendarSync, syncCalendarEvent } from './gig-calendar.mjs';
 import { googleCalendar } from './google-calendar.mjs';
 import { areaNames, defaultAccess, canAccessArea } from './access.mjs';
+import { createGigBackup, readGigBackup } from './gig-backup.mjs';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -78,6 +79,7 @@ let accessMatrix;
 let planReady = !hosted;
 let currentPage;
 let planningGigId;
+let planningHistoryVersion;
 let planningData;
 let planningError = false;
 let stopWatchingPlanning;
@@ -931,8 +933,8 @@ function renderGigBoard() {
   }
 
   const header = `<header class="mobile-title"><h1>${currentPage === 'booking' ? 'Gigplanung' : 'Gigs'}</h1>${gigs && !gigError
-    ? button(plannerMode() === 'mobile' ? '+' : 'Neuer Gig', 'gig-new',
-      'class="primary gig-new" aria-label="Neuer Gig"') : ''}</header>`;
+    ? `<div class="actions">${currentPage === 'booking' ? button('Import / Sicherung', 'gig-backup') : ''}
+      ${button(plannerMode() === 'mobile' ? '+' : 'Neuer Gig', 'gig-new', 'class="primary gig-new" aria-label="Neuer Gig"')}</div>` : ''}</header>`;
   if (gigError || !gigs) {
     app.innerHTML = `${header}<p role="status">${gigError
       ? 'Das Gig-Board konnte nicht geladen werden.' : 'Das Gig-Board wird geladen.'}</p>
@@ -991,6 +993,7 @@ function stopPlanning() {
   stopWatchingPlanning?.();
   stopWatchingPlanning = undefined;
   planningGigId = undefined;
+  planningHistoryVersion = undefined;
   planningData = undefined;
   planningError = false;
   collapsedHistory.clear();
@@ -1012,17 +1015,18 @@ function localHistory(data, entry) {
 }
 
 function renderPlanningGig(gig) {
-  if (planningGigId !== gig.id) {
+  if (planningGigId !== gig.id || planningHistoryVersion !== gig.historyVersion) {
     stopPlanning();
     planningGigId = gig.id;
+    planningHistoryVersion = gig.historyVersion;
     if (hosted) {
       const account = user;
-      stopWatchingPlanning = cloud.watchGigPlanning(gig.id, data => {
-        if (user !== account || planningGigId !== gig.id) return;
+      stopWatchingPlanning = cloud.watchGigPlanning(gig.id, gig.historyVersion, data => {
+        if (user !== account || planningGigId !== gig.id || planningHistoryVersion !== gig.historyVersion) return;
         planningData = data;
         refreshGigBoard();
       }, () => {
-        if (user !== account || planningGigId !== gig.id) return;
+        if (user !== account || planningGigId !== gig.id || planningHistoryVersion !== gig.historyVersion) return;
         planningData = undefined;
         planningError = true;
         refreshGigBoard();
@@ -1054,6 +1058,91 @@ function renderPlanningGig(gig) {
         <p>${html(entry.type === 'status' ? `${gigStatuses[entry.previousStatus] ?? 'Neu'} → ${gigStatuses[entry.status]}${entry.text ? '\n' + entry.text : ''}` : entry.text)}</p></details>`).join('') || '<p class="subtle">Es sind noch keine Historieneinträge vorhanden.</p>'}`
         : `<p role="status">${planningError ? 'Die Planungsdaten konnten nicht geladen werden.' : 'Planungsdaten werden geladen.'}</p>`}
     </section></section>`;
+}
+
+function restoreLocalGigs(records) {
+  const original = localStorage.getItem(gigStorageKey);
+  const stored = new Map(JSON.parse(original ?? '[]').map(gig => [gig.id, gig]));
+  const planning = JSON.parse(localStorage.getItem(planningStorageKey) ?? '{}');
+  for (const { gig, details, history } of records) {
+    stored.set(gig.id, { ...gig, revision: (stored.get(gig.id)?.revision ?? 0) + 1 });
+    planning[gig.id] = {
+      details: { ...details, revision: (planning[gig.id]?.details.revision ?? 0) + 1 },
+      history: history.map(entry => ({ ...entry, id: id() })),
+    };
+  }
+  const restored = [...stored.values()];
+  localStorage.setItem(gigStorageKey, JSON.stringify(restored));
+  try { localStorage.setItem(planningStorageKey, JSON.stringify(planning)); }
+  catch (error) {
+    if (original === null) localStorage.removeItem(gigStorageKey);
+    else localStorage.setItem(gigStorageKey, original);
+    throw error;
+  }
+  gigs = restored;
+}
+
+function openGigBackup() {
+  if (!areaAvailable('booking')) return;
+  const account = user;
+  let busy = false;
+  const element = form('Gigs importieren oder sichern', `<p>Die JSON-Datei enthält vertrauliche Planungsdaten und die gesamte Historie. Bewahre sie geschützt auf.</p>
+    <button type="button" id="gig-backup-export">Gigs als JSON sichern</button>
+    <label>JSON-Sicherung<input name="file" type="file" accept=".json,application/json" required></label>
+    <p>Gigs mit gleicher ID werden aus der Sicherung wiederhergestellt. Gigs außerhalb der Datei bleiben bestehen. Kalendertermine werden beim Import nicht geändert.</p>
+    <p role="status" id="gig-backup-progress"></p>`, async values => {
+    if (busy) return false;
+    let records;
+    try { records = readGigBackup(JSON.parse(await values.get('file').text())); }
+    catch { throw new Error('Diese Datei enthält keine gültige TO-Central-Gig-Sicherung.'); }
+    if (!records.length) throw new Error('Die Sicherung enthält keine Gigs.');
+    const existing = new Set(gigs.map(gig => gig.id));
+    const replaced = records.filter(record => existing.has(record.gig.id)).length;
+    if (!window.confirm(`${records.length} Gig(s) wiederherstellen? ${replaced} bestehende Gig(s) mit gleicher ID werden samt Historie ersetzt.`)) return false;
+    busy = true;
+    const progress = element.querySelector('#gig-backup-progress');
+    const exportButton = element.querySelector('#gig-backup-export');
+    exportButton.disabled = true;
+    let completed = 0;
+    try {
+      if (hosted) {
+        for (const record of records) {
+          if (account !== user) throw new Error('Die Anmeldung hat sich geändert.');
+          progress.textContent = `Wiederherstellung läuft (${completed} von ${records.length}).`;
+          const result = await cloud.restoreGig(record);
+          if (result !== true) throw new Error(result === 'calendar-busy' ? 'Für diesen Gig läuft ein Kalenderabgleich.' : 'Ein Gig wurde gleichzeitig geändert.');
+          completed++;
+        }
+      } else {
+        restoreLocalGigs(records);
+        completed = records.length;
+      }
+      gigFilter = '';
+      refreshGigBoard();
+      message(`${completed} Gig(s) wiederhergestellt.`);
+    } catch (error) {
+      throw new Error(`Import nach ${completed} von ${records.length} Gig(s) angehalten. ${error.message}`);
+    } finally {
+      busy = false;
+      exportButton.disabled = false;
+    }
+  }, 'Sicherung wiederherstellen');
+  dialog.dataset.area = 'gigs';
+  const control = element.querySelector('#gig-backup-export');
+  control.onclick = async () => {
+    if (busy) return;
+    busy = true;
+    control.disabled = true;
+    const progress = element.querySelector('#gig-backup-progress');
+    progress.textContent = 'Sicherung wird erstellt.';
+    try {
+      const records = hosted ? await cloud.exportGigs() : gigs.map(gig => ({ gig, ...localPlanning(gig.id) }));
+      if (user !== account) return;
+      download(JSON.stringify(createGigBackup(records), null, 2), 'application/json', 'to-central-gigs.json');
+      progress.textContent = 'JSON-Sicherung erstellt.';
+    } catch { progress.textContent = 'Die Sicherung konnte nicht erstellt werden. Bitte versuche es erneut.'; }
+    finally { busy = false; control.disabled = false; }
+  };
 }
 
 function editGigPlanning(gig) {
@@ -1691,6 +1780,7 @@ app.addEventListener('click', event => {
       break;
     }
     case 'gig-new': editGig(); break;
+    case 'gig-backup': openGigBackup(); break;
     case 'gig-edit': {
       const gig = gigs?.find(item => item.id === control.closest('[data-gig-id]')?.dataset.gigId);
       if (gig) editGig(gig);

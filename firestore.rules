@@ -153,15 +153,27 @@ service cloud.firestore {
           && request.resource.data.calendarSyncedRevision in [resource.data.calendarSyncedRevision, resource.data.revision];
       }
 
+      function restoring() {
+        let version = request.resource.data.historyVersion;
+        return areaAllowed('booking') && version is string && version.size() == 36
+          && get(/databases/$(database)/documents/gigPlanning/$(id)/restores/$(version)).data.owner == request.auth.uid;
+      }
+
+      function changedFields() {
+        return request.resource.data.diff(resource.data).affectedKeys();
+      }
+
       allow get, list: if gigAccess();
-      allow create: if gigAccess() && validGig() && request.resource.data.keys().hasOnly(gigFields()) && request.resource.data.revision == 1
-        && request.resource.data.status == 'inquiry';
-      allow update: if gigAccess() && !locked() && validGig()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(gigFields())
-        && request.resource.data.revision == resource.data.revision + 1;
-      allow update: if gigAccess()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['calendarSync', 'calendarSyncedRevision'])
-        && (('calendarSync' in request.resource.data && startSync()) || finishSync());
+      allow create: if request.resource.data.keys().hasOnly(gigFields()) && request.resource.data.revision == 1
+        && request.resource.data.status == 'inquiry' && validGig() && gigAccess();
+      allow create: if 'historyVersion' in request.resource.data && request.resource.data.revision == 1
+        && request.resource.data.keys().hasOnly(gigFields().concat(['historyVersion'])) && validGig() && restoring();
+      allow update: if changedFields().hasOnly(gigFields()) && request.resource.data.revision == resource.data.revision + 1
+        && !locked() && validGig() && gigAccess();
+      allow update: if changedFields().hasAny(['historyVersion']) && changedFields().hasOnly(gigFields().concat(['historyVersion']))
+        && request.resource.data.revision == resource.data.revision + 1 && !locked() && validGig() && restoring();
+      allow update: if changedFields().hasOnly(['calendarSync', 'calendarSyncedRevision'])
+        && (('calendarSync' in request.resource.data && startSync()) || finishSync()) && gigAccess();
     }
 
     match /gigPlanning/{id} {
@@ -179,19 +191,18 @@ service cloud.firestore {
           && data.nextAction is string && data.nextAction.size() <= 400 && data.revision is int;
       }
 
-      allow get: if areaAllowed('booking') && exists(gigPath());
-      allow create: if areaAllowed('booking') && exists(gigPath()) && validDetails() && request.resource.data.revision == 1;
+      allow get: if areaAllowed('booking');
+      allow create: if areaAllowed('booking') && existsAfter(gigPath()) && validDetails() && request.resource.data.revision == 1;
       allow update: if areaAllowed('booking') && exists(gigPath()) && validDetails()
         && request.resource.data.revision == resource.data.revision + 1;
 
-      match /history/{entry} {
-        function validAuthor() {
+      function validAuthor() {
           let data = request.resource.data;
           return data.author == request.auth.uid && data.createdAt == request.time
             && data.authorName is string && data.authorName.size() <= 120;
-        }
+      }
 
-        function validStatusEvent() {
+      function validStatusEvent() {
           let data = request.resource.data;
           let previous = exists(gigPath()) ? get(gigPath()).data : {};
           let next = getAfter(gigPath()).data;
@@ -202,17 +213,47 @@ service cloud.firestore {
               : data.previousStatus == previous.status && next.revision == previous.revision + 1
                 && (data.type == 'status' ? previous.status != next.status
                   : previous.status == next.status && data.get('text', '').size() > 0));
-        }
+      }
 
-        function validNote() {
+      function validNote() {
           let data = request.resource.data;
           return data.keys().hasOnly(['type', 'text', 'author', 'authorName', 'createdAt'])
             && data.type in ['note', 'dictated', 'details'] && data.text is string && data.text.size() > 0 && data.text.size() <= 5000;
-        }
+      }
 
-        allow read: if areaAllowed('booking') && exists(gigPath());
-        allow create: if gigAccess() && validAuthor() && validStatusEvent();
-        allow create: if areaAllowed('booking') && exists(gigPath()) && validAuthor() && validNote();
+      function activeHistoryVersion() {
+        return existsAfter(gigPath()) ? getAfter(gigPath()).data.get('historyVersion', '') : '';
+      }
+
+      function currentHistoryVersion() {
+        return exists(gigPath()) ? get(gigPath()).data.get('historyVersion', '') : '';
+      }
+
+      match /history/{entry} {
+        allow read: if areaAllowed('booking') && currentHistoryVersion() == '';
+        allow create: if activeHistoryVersion() == '' && gigAccess() && validAuthor() && validStatusEvent();
+        allow create: if activeHistoryVersion() == '' && areaAllowed('booking') && validAuthor() && validNote();
+      }
+
+      match /restores/{version} {
+        allow create: if areaAllowed('booking') && version.size() == 36
+          && request.resource.data.keys().hasOnly(['owner', 'createdAt'])
+          && request.resource.data.owner == request.auth.uid && request.resource.data.createdAt == request.time;
+
+        match /history/{entry} {
+          function stagedEntry() {
+            let data = request.resource.data;
+            return entry.matches('backup-[0-9]+') && get(/databases/$(database)/documents/gigPlanning/$(id)/restores/$(version)).data.owner == request.auth.uid
+              && data.keys().hasOnly(['type', 'author', 'authorName', 'createdAt', 'previousStatus', 'status', 'revision', 'text'])
+              && data.type in ['status', 'gig', 'note', 'dictated', 'details']
+              && data.author is string && data.author.size() <= 128 && data.authorName is string && data.authorName.size() <= 120
+              && data.createdAt is timestamp && data.get('text', '') is string && data.get('text', '').size() <= 6000;
+          }
+          allow read: if areaAllowed('booking') && currentHistoryVersion() == version;
+          allow create: if areaAllowed('booking') && activeHistoryVersion() != version && stagedEntry();
+          allow create: if activeHistoryVersion() == version && gigAccess() && validAuthor() && validStatusEvent();
+          allow create: if activeHistoryVersion() == version && areaAllowed('booking') && validAuthor() && validNote();
+        }
       }
     }
 

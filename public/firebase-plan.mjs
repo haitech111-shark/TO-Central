@@ -4,7 +4,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js';
 import {
   collection, deleteDoc, deleteField, doc, getDocFromServer, getDocsFromServer, getFirestore, onSnapshot,
-  runTransaction, serverTimestamp, setDoc, updateDoc,
+  runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc, writeBatch,
 } from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js';
 import { readPlan } from './planner.mjs';
 import { needsCalendarSync } from './gig-calendar.mjs';
@@ -31,6 +31,28 @@ export async function connectPlan() {
   const fresh = record => record?.updatedAt?.toMillis() > Date.now() - leaseMs;
   const historyEntry = data => ({ ...data, author: auth.currentUser.uid,
     authorName: (auth.currentUser.displayName ?? 'Bandmitglied').slice(0, 120), createdAt: serverTimestamp() });
+  const planningRef = id => doc(database, 'gigPlanning', id);
+  const restoreRef = (id, version) => doc(planningRef(id), 'restores', version);
+  const historyRef = (id, version) => version
+    ? collection(restoreRef(id, version), 'history') : collection(planningRef(id), 'history');
+  const historyRecords = snapshot => snapshot.docs.map(record => {
+    const data = record.data();
+    return { ...data, id: record.id, createdAt: data.createdAt.toMillis() };
+  });
+
+  async function exportGig(initial) {
+    const id = initial.id;
+    const gigRef = doc(database, 'gigs', id);
+    let gig = initial;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const details = (await getDocFromServer(planningRef(id))).data() ?? {};
+      const history = historyRecords(await getDocsFromServer(historyRef(id, gig.historyVersion)));
+      const [current, currentDetails] = await Promise.all([getDocFromServer(gigRef), getDocFromServer(planningRef(id))]);
+      if (gig.revision === current.data()?.revision && details.revision === currentDetails.data()?.revision) return { gig, details, history };
+      gig = { ...current.data(), id };
+    }
+    throw new Error('Gig changed during backup.');
+  }
 
   return {
     observeUser: callback => onAuthStateChanged(auth, callback),
@@ -52,6 +74,40 @@ export async function connectPlan() {
       if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
       callback(snapshot.docs.map(record => ({ ...record.data(), id: record.id })));
     }, error),
+    async exportGigs() {
+      const snapshot = await getDocsFromServer(collection(database, 'gigs'));
+      const result = [];
+      for (const record of snapshot.docs) result.push(await exportGig({ ...record.data(), id: record.id }));
+      return result;
+    },
+    async restoreGig(record) {
+      const { id, ...gig } = record.gig;
+      const version = crypto.randomUUID();
+      const uid = auth.currentUser.uid;
+      const reference = doc(database, 'gigs', id);
+      const initial = await getDocFromServer(reference);
+      if (fresh(initial.data()?.calendarSync)) return 'calendar-busy';
+      await setDoc(restoreRef(id, version), { owner: uid, createdAt: serverTimestamp() });
+      const target = historyRef(id, version);
+      for (let start = 0; start < record.history.length; start += 100) {
+        const batch = writeBatch(database);
+        for (const [offset, entry] of record.history.slice(start, start + 100).entries()) {
+          batch.set(doc(target, `backup-${start + offset}`), { ...entry, createdAt: Timestamp.fromMillis(entry.createdAt) });
+        }
+        await batch.commit();
+      }
+      return runTransaction(database, async transaction => {
+        const current = (await transaction.get(reference)).data();
+        if (fresh(current?.calendarSync)) return 'calendar-busy';
+        if (current?.revision !== initial.data()?.revision) return 'changed';
+        const details = (await transaction.get(planningRef(id))).data();
+        const restored = { ...gig, revision: (current?.revision ?? 0) + 1, historyVersion: version };
+        if (current) transaction.update(reference, restored);
+        else transaction.set(reference, restored);
+        transaction.set(planningRef(id), { ...record.details, revision: (details?.revision ?? 0) + 1 });
+        return true;
+      });
+    },
     saveGig: (id, gig, expectedRevision) => runTransaction(database, async transaction => {
       const reference = doc(database, 'gigs', id);
       const current = await transaction.get(reference);
@@ -61,10 +117,10 @@ export async function connectPlan() {
       if (data) transaction.update(reference, gig);
       else transaction.set(reference, gig);
       const event = statusHistory(gig, data);
-      if (event) transaction.set(doc(database, 'gigPlanning', id, 'history', `status-${gig.revision}`), historyEntry(event));
+      if (event) transaction.set(doc(historyRef(id, data?.historyVersion), `status-${gig.revision}`), historyEntry(event));
       return true;
     }),
-    watchGigPlanning(id, onChange, onError) {
+    watchGigPlanning(id, version, onChange, onError) {
       let details, history;
       const publish = () => { if (details && history) onChange({ details, history }); };
       const unsubscribes = [
@@ -73,9 +129,9 @@ export async function connectPlan() {
           details = snapshot.data() ?? {};
           publish();
         }, onError),
-        onSnapshot(collection(database, 'gigPlanning', id, 'history'), { includeMetadataChanges: true }, snapshot => {
+        onSnapshot(historyRef(id, version), { includeMetadataChanges: true }, snapshot => {
           if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
-          history = snapshot.docs.map(record => ({ ...record.data(), id: record.id, createdAt: record.data().createdAt.toMillis() }));
+          history = historyRecords(snapshot);
           publish();
         }, onError),
       ];
@@ -85,11 +141,15 @@ export async function connectPlan() {
       const reference = doc(database, 'gigPlanning', id);
       const current = (await transaction.get(reference)).data();
       if ((current?.revision ?? 0) !== expectedRevision) return false;
+      const gig = (await transaction.get(doc(database, 'gigs', id))).data();
       transaction.set(reference, details);
-      transaction.set(doc(database, 'gigPlanning', id, 'history', eventId), historyEntry({ type: 'details', text: changes.join('\n') }));
+      transaction.set(doc(historyRef(id, gig.historyVersion), eventId), historyEntry({ type: 'details', text: changes.join('\n') }));
       return true;
     }),
-    addGigNote: (id, eventId, type, text) => setDoc(doc(database, 'gigPlanning', id, 'history', eventId), historyEntry({ type, text })),
+    addGigNote: (id, eventId, type, text) => runTransaction(database, async transaction => {
+      const gig = (await transaction.get(doc(database, 'gigs', id))).data();
+      transaction.set(doc(historyRef(id, gig.historyVersion), eventId), historyEntry({ type, text }));
+    }),
     beginCalendarSync: (id, token) => runTransaction(database, async transaction => {
       const reference = doc(database, 'gigs', id);
       const gig = (await transaction.get(reference)).data();

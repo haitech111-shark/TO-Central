@@ -123,4 +123,45 @@ await request('POST', ':commit', member, { writes: [{ update: { name: documentNa
   updateMask: { fieldPaths: ['status', 'revision'] } }, statusEvent] }, 200);
 await request('GET', 'gigPlanning/first/history/status-4', organization, undefined, 200);
 await request('GET', 'gigPlanning/first/history/status-4', member, undefined, 403);
+
+const version = '00000000-0000-4000-8000-000000000002';
+const planningDocument = `projects/${project}/databases/(default)/documents/gigPlanning/first`;
+const restore = `${planningDocument}/restores/${version}`;
+const stage = { writes: [{ update: { name: restore, fields: fields({ owner: 'test-organization' }) },
+  updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }] }] };
+await request('POST', ':commit', member, stage, 403);
+await request('POST', ':commit', organization, stage, 200);
+const restoredNote = { update: { name: `${restore}/history/backup-0`, fields: {
+  ...fields({ type: 'note', text: 'Restored text', author: 'original-user', authorName: 'Original author' }),
+  createdAt: { timestampValue: '2021-01-02T03:04:05Z' },
+} } };
+await request('POST', ':commit', organization, { writes: [restoredNote] }, 200);
+await request('GET', `gigPlanning/first/restores/${version}/history`, organization, undefined, 403);
+const restoreGig = { update: { name: documentName, fields: fields({ ...gig, status: 'accepted', revision: 5, historyVersion: version }) },
+  updateMask: { fieldPaths: ['title', 'date', 'location', 'notes', 'status', 'revision', 'historyVersion'] } };
+const restoreDetails = { update: { name: planningDocument, fields: fields({ ...privateDetails, price: '1200 EUR', revision: 2 }) } };
+await request('POST', ':commit', member, { writes: [restoreGig, restoreDetails] }, 403);
+await request('POST', ':commit', organization, { writes: [restoreGig, restoreDetails] }, 200);
+await request('GET', 'gigPlanning/first/history', organization, undefined, 403);
+await request('GET', `gigPlanning/first/restores/${version}/history/backup-0`, organization, undefined, 200);
+await request('GET', `gigPlanning/first/restores/${version}/history`, member, undefined, 403);
+await request('POST', ':commit', organization, { writes: [restoredNote] }, 403);
+const nextStatus = historyWrite('status-6', { type: 'status', previousStatus: 'accepted', status: 'confirmed', revision: 6, author: 'test-member', authorName: 'Member' });
+nextStatus.update.name = `${restore}/history/status-6`;
+await request('POST', ':commit', member, { writes: [{ update: { name: documentName, fields: fields({ status: 'confirmed', revision: 6 }) },
+  updateMask: { fieldPaths: ['status', 'revision'] } }, nextStatus] }, 200);
+
+const missingVersion = '00000000-0000-4000-8000-000000000003';
+const missingGig = `projects/${project}/databases/(default)/documents/gigs/missing`;
+const missingPlanning = `projects/${project}/databases/(default)/documents/gigPlanning/missing`;
+const missingStage = `${missingPlanning}/restores/${missingVersion}`;
+stage.writes[0].update.name = missingStage;
+await request('POST', ':commit', organization, stage, 200);
+restoredNote.update.name = `${missingStage}/history/backup-0`;
+await request('POST', ':commit', organization, { writes: [restoredNote] }, 200);
+await request('POST', ':commit', organization, { writes: [
+  { update: { name: missingGig, fields: fields({ ...gig, status: 'completed', historyVersion: missingVersion }) } },
+  { update: { name: missingPlanning, fields: fields(privateDetails) } },
+] }, 200);
+await request('GET', `gigPlanning/missing/restores/${missingVersion}/history`, organization, undefined, 200);
 console.log('Gig, calendar and private planning rules verified.');
