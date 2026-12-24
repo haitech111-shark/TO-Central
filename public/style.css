@@ -369,6 +369,15 @@ body[data-planner-mode="mobile"] { display: block; }
 .gig-detail-grid dt { font-size: .83rem; color: var(--muted); font-weight: 650; }
 .gig-detail-grid dd { margin: .2rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .gig-detail-panel > button { justify-self: start; }
+.gig-task-list { margin: 0; padding: 0; list-style: none; }
+.gig-task-list li + li { border-top: 1px solid var(--line); }
+.gig-task { display: flex; align-items: center; gap: .7rem; min-height: 44px; padding: .5rem .3rem; cursor: pointer; }
+.gig-task input { flex: 0 0 1.2rem; width: 1.2rem; height: 1.2rem; margin: 0; accent-color: var(--accent); }
+.gig-task input:disabled { cursor: default; }
+.gig-task small { display: block; color: var(--muted); }
+.gig-task-done { color: var(--muted); }
+.gig-task-stage { margin-top: .75rem; }
+#gig-previous-tasks summary { padding: .4rem 0; cursor: pointer; font-weight: 650; }
 .gig-history-entry { border: 1px solid var(--line); border-radius: .6rem; padding: .65rem .75rem; }
 .gig-history-entry summary { cursor: pointer; min-height: 44px; }
 .gig-history-entry summary small { display: block; color: var(--muted); margin: .2rem 0 .1rem; }

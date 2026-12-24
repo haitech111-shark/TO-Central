@@ -220,6 +220,7 @@ service cloud.firestore {
           && gig.location is string && gig.location.size() <= 160
           && gig.get('venueAddress', '') is string && gig.get('venueAddress', '').size() <= 400
           && gig.notes is string && gig.notes.size() <= 2000
+          && gig.get('pollAcceptedDate', '') is string && gig.get('pollAcceptedDate', '').matches('^$|[0-9]{4}-[0-9]{2}-[0-9]{2}')
           && gig.status in ['inquiry', 'declined', 'accepted', 'confirmed', 'contracted', 'ready', 'followUp', 'completed']
           && gig.revision is int;
       }
@@ -264,10 +265,10 @@ service cloud.firestore {
       allow create: if request.resource.data.keys().hasOnly(gigFields()) && request.resource.data.revision == 1
         && request.resource.data.status == 'inquiry' && validGig() && gigAccess();
       allow create: if 'historyVersion' in request.resource.data && request.resource.data.revision == 1
-        && request.resource.data.keys().hasOnly(gigFields().concat(['historyVersion'])) && validGig() && restoring();
+        && request.resource.data.keys().hasOnly(gigFields().concat(['historyVersion', 'pollAcceptedDate'])) && validGig() && restoring();
       allow update: if changedFields().hasOnly(gigFields()) && request.resource.data.revision == resource.data.revision + 1
         && !locked() && validGig() && gigAccess();
-      allow update: if changedFields().hasAny(['historyVersion']) && changedFields().hasOnly(gigFields().concat(['historyVersion']))
+      allow update: if changedFields().hasAny(['historyVersion']) && changedFields().hasOnly(gigFields().concat(['historyVersion', 'pollAcceptedDate']))
         && request.resource.data.revision == resource.data.revision + 1 && !locked() && validGig() && restoring();
       allow update: if changedFields().hasOnly(['status', 'revision', 'pollAcceptedDate'])
         && resource.data.status == 'inquiry' && request.resource.data.status == 'accepted'
@@ -284,12 +285,20 @@ service cloud.firestore {
 
       function validDetails() {
         let data = request.resource.data;
-        return data.keys().hasOnly(['customer', 'customerAddress', 'billingAddress', 'price', 'nextAction', 'revision'])
+        return data.keys().hasOnly(['customer', 'customerAddress', 'billingAddress', 'price', 'nextAction', 'revision', 'completedTasks'])
           && data.customer is string && data.customer.size() <= 400
           && data.customerAddress is string && data.customerAddress.size() <= 400
           && data.billingAddress is string && data.billingAddress.size() <= 400
           && data.price is string && data.price.size() <= 400
-          && data.nextAction is string && data.nextAction.size() <= 400 && data.revision is int;
+          && data.nextAction is string && data.nextAction.size() <= 400 && data.revision is int
+          && validCompletedTasks(data.get('completedTasks', []));
+      }
+
+      function validCompletedTasks(tasks) {
+        return tasks is list && tasks.size() == tasks.toSet().size()
+          && tasks.hasOnly(['check-inquiry', 'share-poll', 'notify-decline', 'notify-acceptance', 'agree-terms',
+            'send-contract', 'receive-contract', 'settle-schedule', 'settle-technology', 'prepare-setlist',
+            'brief-band', 'play-gig', 'send-invoice', 'record-gema', 'settle-gig']);
       }
 
       allow get: if areaAllowed('booking');
@@ -319,7 +328,7 @@ service cloud.firestore {
       function validNote() {
           let data = request.resource.data;
           return data.keys().hasOnly(['type', 'text', 'author', 'authorName', 'createdAt'])
-            && data.type in ['note', 'dictated', 'details'] && data.text is string && data.text.size() > 0 && data.text.size() <= 5000;
+            && data.type in ['note', 'dictated', 'details', 'task'] && data.text is string && data.text.size() > 0 && data.text.size() <= 5000;
       }
 
       function activeHistoryVersion() {
@@ -346,7 +355,7 @@ service cloud.firestore {
             let data = request.resource.data;
             return entry.matches('backup-[0-9]+') && get(/databases/$(database)/documents/gigPlanning/$(id)/restores/$(version)).data.owner == request.auth.uid
               && data.keys().hasOnly(['type', 'author', 'authorName', 'createdAt', 'previousStatus', 'status', 'revision', 'text'])
-              && data.type in ['status', 'gig', 'note', 'dictated', 'details']
+              && data.type in ['status', 'gig', 'note', 'dictated', 'details', 'task']
               && data.author is string && data.author.size() <= 128 && data.authorName is string && data.authorName.size() <= 120
               && data.createdAt is timestamp && data.get('text', '') is string && data.get('text', '').size() <= 6000;
           }

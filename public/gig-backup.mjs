@@ -1,7 +1,7 @@
-import { gigStatuses, planningFields, prepareGig } from './gigs.mjs';
+import { gigStatuses, manualGigTasks, planningFields, prepareGig } from './gigs.mjs';
 
 const format = 'to-central-gigs';
-const eventTypes = new Set(['status', 'gig', 'note', 'dictated', 'details']);
+const eventTypes = new Set(['status', 'gig', 'note', 'dictated', 'details', 'task']);
 const validId = value => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(value);
 const validText = (value, max) => typeof value === 'string' && value.length <= max;
 
@@ -42,7 +42,19 @@ export function readGigBackup(value) {
       if (!validText(fieldValue, 400)) throw new Error('Invalid planning details.');
       return [field, fieldValue];
     }));
+    if (record.details.completedTasks !== undefined) {
+      const tasks = record.details.completedTasks;
+      if (!Array.isArray(tasks) || new Set(tasks).size !== tasks.length || !tasks.every(task => manualGigTasks.includes(task))) {
+        throw new Error('Invalid checklist.');
+      }
+      details.completedTasks = tasks;
+    }
     const { revision, ...gig } = validated.gig;
+    if (source.pollAcceptedDate !== undefined) {
+      const marker = source.pollAcceptedDate;
+      if (typeof marker !== 'string' || (marker && !/^\d{4}-\d{2}-\d{2}$/.test(marker))) throw new Error('Invalid poll date.');
+      gig.pollAcceptedDate = marker;
+    }
     return { gig: { id, ...gig }, details, history: record.history.map(readHistory) };
   });
 }

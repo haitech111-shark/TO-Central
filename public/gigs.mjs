@@ -35,6 +35,7 @@ export const planningFields = Object.freeze({ customer: 'Kunde', customerAddress
 
 export function preparePlanning(values, existing = {}) {
   const details = { revision: (existing.revision ?? 0) + 1 };
+  if (existing.completedTasks !== undefined) details.completedTasks = existing.completedTasks;
   const changes = [];
   for (const [field, label] of Object.entries(planningFields)) {
     const value = (values[field] ?? '').trim();
@@ -63,3 +64,56 @@ export const nextGigAction = Object.freeze({
   confirmed: 'Vertrag abstimmen', contracted: 'Auftritt vorbereiten', ready: 'Auftritt durchführen',
   followUp: 'Abrechnung und Nachbearbeitung abschließen', completed: 'Keine offene Aktion',
 });
+
+const gigTasks = Object.freeze({
+  inquiry: [
+    { id: 'check-inquiry', label: 'Anfrage und Rahmendaten klären' },
+    { id: 'share-poll', label: 'Bandumfrage in der Gruppe teilen' },
+    { id: 'poll-success', label: 'Umfrage erfolgreich', automatic: true },
+  ],
+  declined: [{ id: 'notify-decline', label: 'Kunden über die Absage informieren' }],
+  accepted: [
+    { id: 'notify-acceptance', label: 'Interne Zusage dem Kunden mitteilen' },
+    { id: 'agree-terms', label: 'Termin und Konditionen mit dem Kunden abstimmen' },
+  ],
+  confirmed: [
+    { id: 'send-contract', label: 'Vertrag vorbereiten und versenden' },
+    { id: 'receive-contract', label: 'Unterschriebenen Vertrag erhalten' },
+  ],
+  contracted: [
+    { id: 'settle-schedule', label: 'Ablauf und Zeiten abstimmen' },
+    { id: 'settle-technology', label: 'Technik und Aufbau klären' },
+    { id: 'prepare-setlist', label: 'Setliste vorbereiten' },
+  ],
+  ready: [{ id: 'brief-band', label: 'Letzte Infos mit der Band teilen' }, { id: 'play-gig', label: 'Auftritt durchführen' }],
+  followUp: [
+    { id: 'send-invoice', label: 'Rechnung verschicken' },
+    { id: 'record-gema', label: 'GEMA und Setliste klären' },
+    { id: 'settle-gig', label: 'Abrechnung abschließen' },
+  ],
+  completed: [],
+});
+
+export const manualGigTasks = Object.freeze(Object.values(gigTasks).flat().filter(task => !task.automatic).map(task => task.id));
+
+export function gigChecklist(gig, details = {}) {
+  const stages = Object.keys(gigStatuses).filter(status => status !== 'declined');
+  const previous = gig.status === 'declined' ? ['inquiry'] : stages.slice(0, stages.indexOf(gig.status));
+  return [gig.status, ...previous.reverse()].map(status => ({ status, tasks: (gigTasks[status] ?? []).map(task => ({
+    ...task,
+    done: task.automatic ? typeof gig.pollAcceptedDate === 'string' && gig.pollAcceptedDate === gig.date : (details.completedTasks ?? []).includes(task.id),
+  })) }));
+}
+
+export function changeGigChecklist(gig, details, taskId, done) {
+  const task = gigChecklist(gig, details).flatMap(stage => stage.tasks).find(item => item.id === taskId);
+  if (!task || task.automatic || typeof done !== 'boolean') return undefined;
+  if (task.done === done) return { unchanged: true };
+  const completed = new Set(details.completedTasks ?? []);
+  if (done) completed.add(taskId);
+  else completed.delete(taskId);
+  return {
+    details: { ...preparePlanning(details, details).details, completedTasks: manualGigTasks.filter(id => completed.has(id)) },
+    text: `${done ? 'Aufgabe erledigt' : 'Aufgabe wieder geöffnet'}: ${task.label}`,
+  };
+}

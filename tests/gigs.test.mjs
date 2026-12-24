@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { prepareGig, preparePlanning, statusHistory } from '../public/gigs.mjs';
+import { changeGigChecklist, gigChecklist, prepareGig, preparePlanning, statusHistory } from '../public/gigs.mjs';
 
 const fields = { title: ' Stadtfest ', date: '', location: ' Marktplatz ', notes: ' Rückruf ', status: 'completed' };
 
@@ -42,4 +42,23 @@ test('status and public data edits produce history entries while unchanged data 
   assert.equal(statusHistory(edited, first).previousStatus, 'inquiry');
   assert.match(statusHistory(edited, first).text, /Neue Straße 1/);
   assert.equal(statusHistory({ ...first, location: 'Halle', revision: 2 }, first).type, 'gig');
+});
+
+test('checklist choices are kept across phase changes and planning edits', () => {
+  const inquiry = { status: 'inquiry', date: '2027-06-21' };
+  const checked = changeGigChecklist(inquiry, { price: '1500 EUR', revision: 1 }, 'share-poll', true);
+  assert.equal(checked.details.revision, 2);
+  assert.match(checked.text, /Aufgabe erledigt/);
+  assert.deepEqual(preparePlanning(checked.details, checked.details).details.completedTasks, ['share-poll']);
+  const accepted = { ...inquiry, status: 'accepted', pollAcceptedDate: inquiry.date };
+  const [current, previous] = gigChecklist(accepted, checked.details);
+  assert.equal(current.status, 'accepted');
+  assert.ok(previous.tasks.find(task => task.id === 'share-poll').done);
+  assert.ok(previous.tasks.find(task => task.id === 'poll-success').done);
+  assert.equal(changeGigChecklist(accepted, checked.details, 'poll-success', false), undefined);
+  assert.equal(changeGigChecklist(accepted, checked.details, 'send-invoice', true), undefined);
+  const reopened = changeGigChecklist(accepted, checked.details, 'share-poll', false);
+  assert.deepEqual(reopened.details.completedTasks, []);
+  assert.match(reopened.text, /wieder geöffnet/);
+  assert.equal(gigChecklist({ ...accepted, date: '2027-06-22' }, reopened.details)[1].tasks.find(task => task.id === 'poll-success').done, false);
 });

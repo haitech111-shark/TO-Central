@@ -9,7 +9,7 @@ import {
 import { readPlan } from './planner.mjs';
 import { needsCalendarSync } from './gig-calendar.mjs';
 import { calendarEventsScope } from './google-calendar.mjs';
-import { statusHistory } from './gigs.mjs';
+import { changeGigChecklist, statusHistory } from './gigs.mjs';
 import { changePoll, createPoll } from './gig-poll.mjs';
 
 export async function connectPlan() {
@@ -201,6 +201,19 @@ export async function connectPlan() {
       const gig = (await transaction.get(doc(database, 'gigs', id))).data();
       transaction.set(reference, details);
       transaction.set(doc(historyRef(id, gig.historyVersion), eventId), historyEntry({ type: 'details', text: changes.join('\n') }));
+      return true;
+    }),
+    saveGigChecklist: (id, task, done, eventId) => runTransaction(database, async transaction => {
+      const reference = planningRef(id);
+      const [gigSnapshot, detailsSnapshot] = await Promise.all([
+        transaction.get(doc(database, 'gigs', id)), transaction.get(reference),
+      ]);
+      const gig = gigSnapshot.data();
+      const result = gig && changeGigChecklist(gig, detailsSnapshot.data() ?? {}, task, done);
+      if (!result) return false;
+      if (result.unchanged) return true;
+      transaction.set(reference, result.details);
+      transaction.set(doc(historyRef(id, gig.historyVersion), eventId), historyEntry({ type: 'task', text: result.text }));
       return true;
     }),
     addGigNote: (id, eventId, type, text) => runTransaction(database, async transaction => {

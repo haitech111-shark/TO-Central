@@ -223,4 +223,18 @@ updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }]
 await request('POST', ':commit', organization, { writes: [finishPoll, acceptGig, history] }, 200);
 await request('GET', 'gigPlanning/poll-gig/history/status-2', organization, undefined, 200);
 await request('POST', ':commit', member, { writes: [pollChange({ ...yes, revision: 6 })] }, 403);
-console.log('Gig, calendar, private planning, backup and band polling rules verified.');
+
+const checklist = { ...privateDetails, completedTasks: ['share-poll', 'notify-acceptance'] };
+await request('PATCH', 'gigPlanning/poll-gig', member, checklist, 403);
+await request('PATCH', 'gigPlanning/poll-gig', organization, { ...checklist, completedTasks: ['poll-success'] }, 403);
+await request('PATCH', 'gigPlanning/poll-gig', organization, { ...checklist, completedTasks: ['share-poll','share-poll'] }, 403);
+const taskHistory = { update: { name: `${prefix}/gigPlanning/poll-gig/history/task-1`, fields: fields({ type: 'task',
+  text: 'Aufgabe erledigt: Bandumfrage in der Gruppe teilen', author: 'test-organization', authorName: 'Orga' }) },
+updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }] };
+await request('POST', ':commit', organization, { writes: [
+  { update: { name: `${prefix}/gigPlanning/poll-gig`, fields: fields(checklist) } }, taskHistory,
+] }, 200);
+await request('GET', 'gigPlanning/poll-gig/history/task-1', organization, undefined, 200);
+await request('GET', 'gigPlanning/poll-gig/history/task-1', member, undefined, 403);
+await request('PATCH', 'gigPlanning/poll-gig', organization, { ...checklist, completedTasks: ['notify-acceptance'], revision: 2 }, 200);
+console.log('Gig, calendar, private planning, backup, polls and checklist rules verified.');

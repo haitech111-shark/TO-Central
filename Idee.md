@@ -126,7 +126,7 @@ Wird die Anfrage **abgelehnt**, entfernt TO-Central den zugehörigen Eintrag aus
 
 ### Gig-Board und Verlauf
 
-Jeder Gig erscheint als Karte auf dem Board. Statusname und Farbe zeigen seine Phase. Auf der Karte stehen die Aufgaben für die aktuelle Phase, je nach Aufgabe als Häkchen oder als Button. Einige Häkchen können automatisch gesetzt werden, etwa **Umfrage erfolgreich**. Abgeschlossene Gigs bleiben auf dem Board sichtbar und erscheinen im Status **Fertig** grün. So sind am Saisonende beispielsweise rund 25 abgeschlossene Gigs auf einen Blick zu sehen.
+Jeder Gig erscheint als Karte auf dem Board. Statusname und Farbe zeigen seine Phase. In der geöffneten Gigplanung steht die Checkliste des aktuellen Status mit der Anzahl offener Aufgaben. Frühere Checklisten lassen sich aufklappen. Manuelle Häkchen können gesetzt und zurückgenommen werden. Beides erscheint in der Historie. **Umfrage erfolgreich** übernimmt die App automatisch aus der Bandumfrage. Abgeschlossene Gigs bleiben auf dem Board sichtbar und erscheinen im Status **Fertig** grün. So sind am Saisonende beispielsweise rund 25 abgeschlossene Gigs auf einen Blick zu sehen.
 
 Die Detailansicht eines Gigs zeigt Ereignisse und zugehörige Dokumente in einem chronologischen Verlauf. Dazu gehören Statuswechsel, E-Mails, Telefonnotizen, Verträge und Umfragen. Telefonnotizen lassen sich eintippen oder diktieren. Der erkannte Text soll vor dem Speichern geprüft und bearbeitet werden können. Als Notiz wird ausschließlich der Text gespeichert. Karte, Verlauf, Umfrage und Notizerfassung sind für Desktop und Mobil vorgesehen.
 

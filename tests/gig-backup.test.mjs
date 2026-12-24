@@ -24,3 +24,13 @@ test('invalid and duplicate gig entries are rejected before restore', () => {
   assert.throws(() => createGigBackup([{ ...record, history: [{ ...note, createdAt: 'bad' }] }]), /Invalid history entry/);
   assert.throws(() => readGigBackup({ version: 1, songs: [], sets: [] }), /Unsupported gig backup/);
 });
+
+test('the checklist and the automatic poll result can round-trip through a backup', () => {
+  const record = { gig: { ...gig, pollAcceptedDate: gig.date }, details: { completedTasks: ['share-poll'] },
+    history: [{ ...note, type: 'task' }] };
+  const [restored] = readGigBackup(createGigBackup([record]));
+  assert.deepEqual(restored.details.completedTasks, ['share-poll']);
+  assert.equal(restored.gig.pollAcceptedDate, gig.date);
+  assert.equal(restored.history[0].type, 'task');
+  assert.throws(() => createGigBackup([{ ...record, details: { completedTasks: ['poll-success'] } }]), /Invalid checklist/);
+});

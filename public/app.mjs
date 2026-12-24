@@ -1,7 +1,7 @@
 import { demo } from './demo.mjs';
 import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overviewColumns, collectionSets, saveCollection, addSet, removeSet, markingId, markings } from './planner.mjs';
 import { makeOverviewPdf } from './overview-pdf.mjs';
-import { gigStatuses, prepareGig, preparePlanning, planningFields, statusHistory, nextGigAction } from './gigs.mjs';
+import { changeGigChecklist, gigChecklist, gigStatuses, prepareGig, preparePlanning, planningFields, statusHistory, nextGigAction } from './gigs.mjs';
 import { needsCalendarSync, syncCalendarEvent } from './gig-calendar.mjs';
 import { googleCalendar } from './google-calendar.mjs';
 import { areaNames, defaultAccess, canAccessArea } from './access.mjs';
@@ -81,6 +81,7 @@ let planReady = !hosted;
 let currentPage;
 let planningGigId;
 let planningHistoryVersion;
+let previousGigTasksOpen = false;
 let pollView;
 let planningData;
 let planningError = false;
@@ -1169,6 +1170,7 @@ function stopPlanning() {
   stopWatchingPlanning = undefined;
   planningGigId = undefined;
   planningHistoryVersion = undefined;
+  previousGigTasksOpen = false;
   planningData = undefined;
   planningError = false;
   collapsedHistory.clear();
@@ -1187,6 +1189,53 @@ function saveLocalPlanning(gigId, data) {
 
 function localHistory(data, entry) {
   data.history.push({ ...entry, id: id(), createdAt: Date.now(), authorName: 'Lokal' });
+}
+
+function renderGigChecklist(gig, details) {
+  const [current, ...previous] = gigChecklist(gig, details);
+  const openCount = tasks => tasks.filter(task => !task.done).length;
+  const list = tasks => `<ul class="gig-task-list">${tasks.map(task => `<li><label class="gig-task${task.done ? ' gig-task-done' : ''}">
+    <input type="checkbox" data-gig-task="${task.id}"${task.done ? ' checked' : ''}${task.automatic ? ' disabled' : ''}>
+    <span>${html(task.label)}${task.automatic ? '<small>Automatisch durch die Bandumfrage</small>' : ''}</span>
+    </label></li>`).join('')}</ul>`;
+  return `<section class="gig-detail-panel" aria-labelledby="gig-checklist-title">
+    <div class="panel-heading"><h2 id="gig-checklist-title">Checkliste · ${html(gigStatuses[current.status])}</h2>
+      <p class="subtle">${openCount(current.tasks)} offen</p></div>
+    ${gig.status !== 'inquiry' && typeof gig.pollAcceptedDate === 'string' && gig.pollAcceptedDate === gig.date
+      ? '<p class="poll-success">✓ Umfrage erfolgreich</p>' : ''}
+    ${current.tasks.length ? list(current.tasks) : '<p>Für diesen Status sind keine Aufgaben vorgesehen.</p>'}
+    ${previous.length ? `<details id="gig-previous-tasks"${previousGigTasksOpen ? ' open' : ''}>
+      <summary>Frühere Checklisten (${openCount(previous.flatMap(stage => stage.tasks))} offen)</summary>
+      ${previous.map(stage => `<section class="gig-task-stage"><h3>${html(gigStatuses[stage.status])}</h3>${list(stage.tasks)}</section>`).join('')}
+    </details>` : ''}
+  </section>`;
+}
+
+async function saveGigTask(control) {
+  const gig = gigs?.find(item => item.id === planningGigId);
+  if (!gig || currentPage !== 'booking' || !areaAvailable('booking')) return;
+  const task = control.dataset.gigTask;
+  const done = control.checked;
+  control.disabled = true;
+  try {
+    if (hosted) {
+      if (!await cloud.saveGigChecklist(gig.id, task, done, id())) throw new Error('Task is unavailable.');
+    } else {
+      const data = localPlanning(gig.id);
+      const result = changeGigChecklist(gig, data.details, task, done);
+      if (!result) throw new Error('Task is unavailable.');
+      if (!result.unchanged) {
+        data.details = result.details;
+        localHistory(data, { type: 'task', text: result.text });
+        saveLocalPlanning(gig.id, data);
+        planningData = data;
+        refreshGigBoard();
+      }
+    }
+  } catch {
+    control.checked = !done;
+    message('Die Aufgabe konnte nicht gespeichert werden. Bitte versuche es erneut.');
+  } finally { control.disabled = false; }
 }
 
 function renderPlanningGig(gig) {
@@ -1211,8 +1260,9 @@ function renderPlanningGig(gig) {
   const details = planningData?.details ?? {};
   const date = gig.date ? new Date(gig.date + 'T00:00:00Z').toLocaleDateString('de-DE', { timeZone: 'UTC' }) : 'Offen';
   const history = [...(planningData?.history ?? [])].sort((a, b) => b.createdAt - a.createdAt);
-  const historyTitle = { status: 'Statusänderung', gig: 'Gig-Daten geändert', note: 'Textnotiz', dictated: 'Sprachnotiz', details: 'Grunddaten geändert' };
+  const historyTitle = { status: 'Statusänderung', gig: 'Gig-Daten geändert', note: 'Textnotiz', dictated: 'Sprachnotiz', details: 'Grunddaten geändert', task: 'Checkliste geändert' };
   const detailValue = value => html(value || '–');
+  const focusedTask = document.activeElement?.dataset.gigTask;
   app.innerHTML = `<section class="gig-workspace" data-gig-id="${html(gig.id)}">
     <a class="mobile-back" href="#booking">‹ Gigplanung</a>
     <header class="mobile-title"><div><h1>${html(gig.title)}</h1><p>${html(gigStatuses[gig.status])}</p></div>
@@ -1225,6 +1275,7 @@ function renderPlanningGig(gig) {
         `<div><dt>${label}</dt><dd>${detailValue(details[field])}</dd></div>`).join('')}
     </dl>${planningData ? button('Planungsdaten bearbeiten', 'gig-planning-edit') : ''}</section>
     <section class="gig-detail-panel"><h2>Nächste Aktion</h2><p>${html(details.nextAction || nextGigAction[gig.status])}</p></section>
+    ${planningData ? renderGigChecklist(gig, details) : ''}
     <section class="gig-detail-panel"><div class="panel-heading"><h2>Historie</h2>${planningData ? `<div class="actions">
       ${button('Alles aufklappen', 'gig-history-expand')}${button('Alles zuklappen', 'gig-history-collapse')}</div>` : ''}</div>
       ${planningData ? `<div class="actions gig-history-actions">${button('Textnotiz', 'gig-note', 'class="primary"')}${button('Sprachnotiz', 'gig-dictation')}</div>
@@ -1233,6 +1284,7 @@ function renderPlanningGig(gig) {
         <p>${html(entry.type === 'status' ? `${gigStatuses[entry.previousStatus] ?? 'Neu'} → ${gigStatuses[entry.status]}${entry.text ? '\n' + entry.text : ''}` : entry.text)}</p></details>`).join('') || '<p class="subtle">Es sind noch keine Historieneinträge vorhanden.</p>'}`
         : `<p role="status">${planningError ? 'Die Planungsdaten konnten nicht geladen werden.' : 'Planungsdaten werden geladen.'}</p>`}
     </section></section>`;
+  if (focusedTask) app.querySelector(`[data-gig-task="${focusedTask}"]`)?.focus({ preventScroll: true });
 }
 
 function restoreLocalGigs(records) {
@@ -1414,6 +1466,10 @@ dialog.addEventListener('close', () => {
 });
 
 app.addEventListener('toggle', event => {
+  if (event.target.id === 'gig-previous-tasks') {
+    previousGigTasksOpen = event.target.open;
+    return;
+  }
   if (!event.target.matches('.gig-history-entry')) return;
   const entry = event.target.dataset.historyId;
   if (event.target.open) collapsedHistory.delete(entry);
@@ -2159,6 +2215,10 @@ app.addEventListener('drop', event => {
 });
 document.addEventListener('dragend', () => { dragged = undefined; stopSetScroll(); clearDrop(); });
 app.addEventListener('change', event => {
+  if (event.target.matches('input[data-gig-task]')) {
+    void saveGigTask(event.target);
+    return;
+  }
   if (event.target.id === 'gig-filter') {
     gigFilter = event.target.value;
     renderGigBoard();
