@@ -247,9 +247,9 @@ export async function connectPlan() {
       const state = (await getDocFromServer(doc(database, 'members', uid))).data();
       const email = auth.currentUser?.emailVerified && auth.currentUser.email?.toLowerCase();
       const membership = email ? (await getDocFromServer(doc(database, 'memberEmails', email))).data() : undefined;
-      const admin = (state?.enabled === true && state.admin === true)
-        || (membership?.enabled === true && membership.role === 'admin');
-      return { enabled: state?.enabled === true || membership?.enabled === true, admin,
+      const uidAdmin = state?.enabled === true && state.admin === true;
+      const admin = uidAdmin || (membership?.enabled === true && membership.role === 'admin');
+      return { enabled: state?.enabled === true || membership?.enabled === true, admin, uidAdmin,
         organization: admin || (membership?.enabled === true && membership.role === 'organization'), alias: state?.alias ?? membership?.alias ?? '' };
     },
     async setOwnAlias(uid, alias) {

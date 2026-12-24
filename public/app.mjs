@@ -89,6 +89,7 @@ let stopWatchingPlanning;
 const collapsedHistory = new Set();
 let activeDictation;
 let ownAlias = '';
+let ownUidAdmin = false;
 let memberList;
 let presenceSession;
 let onlineMembers = [];
@@ -202,6 +203,7 @@ async function startHostedPlan() {
       accessMatrix = undefined;
       planReady = false;
       ownAlias = '';
+      ownUidAdmin = false;
       memberList = undefined;
       plan = emptySharedPlan;
       revision = undefined;
@@ -225,6 +227,7 @@ async function startHostedPlan() {
         memberAdmin = profile.admin;
         memberOrganization = profile.organization;
         ownAlias = profile.alias;
+        ownUidAdmin = profile.uidAdmin;
         accessMatrix = matrix;
         accessState = 'ready';
         if (memberAdmin && location.hash === '#mitglieder') void refreshMembers();
@@ -767,23 +770,31 @@ function memberRoleField(role = 'member') {
     `<option value="${value}"${value === role ? ' selected' : ''}>${name}</option>`).join('')}</select></label>`;
 }
 
+function membersWithOwnAccount(members) {
+  const email = user?.emailVerified ? user.email?.toLowerCase() : undefined;
+  if (!memberAdmin || !email) return members;
+  const entry = members.find(member => member.email === email);
+  const own = { email, enabled: true, alias: ownAlias || entry?.alias || '', role: 'admin', own: true,
+    emailManaged: Boolean(entry && !ownUidAdmin) };
+  return [own, ...members.filter(member => member.email !== email)];
+}
+
 function renderMembers() {
-  const rows = memberList?.map(({ email, enabled, alias, role = 'member' }) => `<div class="song" data-member-email="${html(email)}">
+  const rows = membersWithOwnAccount(memberList ?? []).map(({ email, enabled, alias, role = 'member', own, emailManaged = true }) => `<div class="song" data-member-email="${html(email)}">
     <span aria-hidden="true"></span><span class="song-name">${html(alias || email)}
-      <small class="song-comment">${alias ? html(email) + ' · ' : ''}${enabled ? 'Freigeschaltet' : 'Gesperrt'} · ${html(memberRoles[role])}</small></span>
-    <div class="actions">${button('Alias bearbeiten', 'member-alias', `aria-label="Alias bearbeiten: ${html(email)}"`)}
-    ${button('Rolle ändern', 'member-role', `aria-label="Rolle ändern: ${html(email)}"`)}
-    ${button(enabled ? 'Sperren' : 'Freischalten', enabled ? 'member-disable' : 'member-enable',
-      `aria-label="${enabled ? 'Sperren' : 'Freischalten'}: ${html(email)}"`)}</div></div>`).join('');
+      <small class="song-comment">${alias ? html(email) + ' · ' : ''}${own ? 'Du · ' : ''}${enabled ? 'Freigeschaltet' : 'Gesperrt'} · ${html(memberRoles[role])}</small></span>
+    <div class="actions">${button('Alias bearbeiten', own ? 'own-alias' : 'member-alias', `aria-label="Alias bearbeiten: ${html(email)}"`)}
+    ${emailManaged ? button('Rolle ändern', 'member-role', `aria-label="Rolle ändern: ${html(email)}"`)
+      + button(enabled ? 'Sperren' : 'Freischalten', enabled ? 'member-disable' : 'member-enable',
+        `aria-label="${enabled ? 'Sperren' : 'Freischalten'}: ${html(email)}"`) : ''}</div></div>`).join('');
   app.innerHTML = `<header><div><h1>Mitglieder verwalten</h1>
     <p class="subtle">Freigeschaltete Mitglieder melden sich mit ihrer Google-Adresse an und können den Bandplan bearbeiten.</p></div>
-    <div class="actions">${button('Eigenen Alias bearbeiten', 'own-alias')}
-    ${button('Bereichsrechte', 'access-matrix')}
+    <div class="actions">${button('Bereichsrechte', 'access-matrix')}
     ${button('Umfrage-Teilnehmende', 'poll-participants')}
     ${button('Mitglied freischalten', 'member-add', 'class="primary"')}</div></header>
-    <section class="panel lead-library" aria-label="Mitgliederfreigaben">${rows || (memberList
-      ? '<p>Noch keine Freigaben per E-Mail eingetragen.</p>'
-      : `<p>Freigaben noch nicht geladen.</p>${button('Liste laden', 'members-refresh')}`)}</section>`;
+    <section class="panel lead-library" aria-label="Mitgliederfreigaben">${rows}${!memberList
+      ? `<p>Weitere Freigaben noch nicht geladen.</p>${button('Liste laden', 'members-refresh')}`
+      : !rows ? '<p>Noch keine Freigaben eingetragen.</p>' : ''}</section>`;
 }
 
 async function refreshMembers() {
@@ -800,7 +811,8 @@ async function refreshMembers() {
 
 function editOwnAlias() {
   const account = user;
-  form('Eigenen Alias bearbeiten', `
+  form('Alias bearbeiten', `
+    <p>${html(account.email)}</p>
     <label>Alias<input name="alias" maxlength="60" value="${html(ownAlias)}"></label>
     <p class="subtle">Ohne Alias wird dein Google-Anzeigename verwendet, sofern keiner in deiner E-Mail-Freigabe hinterlegt ist.</p>
   `, async values => {
@@ -813,7 +825,8 @@ function editOwnAlias() {
     }
     if (user !== account) return false;
     ownAlias = alias;
-    message('Dein Alias wurde gespeichert.');
+    await refreshMembers();
+    message('Alias gespeichert.');
   });
 }
 
@@ -1013,7 +1026,8 @@ async function editPollParticipants() {
   try {
     const [members, selected] = await Promise.all([cloud.listMembers(), cloud.readPollParticipants()]);
     if (user !== account || !memberAdmin || currentPage !== 'mitglieder') return;
-    const eligible = members.filter(member => member.enabled).sort((a, b) => collator.compare(a.alias || a.email, b.alias || b.email));
+    const eligible = membersWithOwnAccount(members).filter(member => member.enabled)
+      .sort((a, b) => collator.compare(a.alias || a.email, b.alias || b.email));
     const options = eligible.map(({ email, alias }) => `<label class="checkbox"><input type="checkbox" name="participant" value="${html(email)}"${Object.hasOwn(selected, email) ? ' checked' : ''}>
       <span>${html(alias ? `${alias} · ${email}` : email)}</span></label>`).join('');
     form('Umfrage-Teilnehmende', `<p>Die Auswahl gilt für neue Bandumfragen. Wähle die freigeschalteten Konten, die üblicherweise mitspielen.</p>

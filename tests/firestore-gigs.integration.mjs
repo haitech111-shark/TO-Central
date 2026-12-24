@@ -237,4 +237,28 @@ await request('POST', ':commit', organization, { writes: [
 await request('GET', 'gigPlanning/poll-gig/history/task-1', organization, undefined, 200);
 await request('GET', 'gigPlanning/poll-gig/history/task-1', member, undefined, 403);
 await request('PATCH', 'gigPlanning/poll-gig', organization, { ...checklist, completedTasks: ['notify-acceptance'], revision: 2 }, 200);
+
+const ownAddress = 'admin@example.test';
+const ownParticipants = { [ownAddress]: 'Admin' };
+await request('PATCH', 'gigSettings/pollParticipants', admin, { participants: ownParticipants }, 200);
+await request('PATCH', 'gigs/own-poll', admin, gig, 200);
+const ownPollPath = `${prefix}/gigPolls/own-poll`;
+await request('POST', ':commit', admin, { writes: [{
+  update: { name: ownPollPath, fields: fields({ ...poll, date: '', participants: ownParticipants, pending: [ownAddress] }) },
+  updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
+}] }, 200);
+const ownVote = { votes: { [ownAddress]: 'yes' }, pending: [], last: ownAddress, action: 'vote', revision: 2 };
+await request('POST', ':commit', admin, { writes: [{
+  update: { name: ownPollPath, fields: fields(ownVote) }, updateMask: { fieldPaths: Object.keys(ownVote) },
+  updateTransforms: [{ fieldPath: 'completedAt', setToServerValue: 'REQUEST_TIME' }],
+}, {
+  update: { name: `${ownPollPath}/reasons/${ownAddress}`, fields: fields({ text: '' }) },
+}, {
+  update: { name: `${prefix}/gigs/own-poll`, fields: fields({ status: 'accepted', revision: 2, pollAcceptedDate: '' }) },
+  updateMask: { fieldPaths: ['status', 'revision', 'pollAcceptedDate'] },
+}, {
+  update: { name: `${prefix}/gigPlanning/own-poll/history/status-2`, fields: fields({ type: 'status', previousStatus: 'inquiry',
+    status: 'accepted', revision: 2, text: 'Umfrage erfolgreich', author: 'test-admin', authorName: 'Admin' }) },
+  updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
+}] }, 200);
 console.log('Gig, calendar, private planning, backup, polls and checklist rules verified.');
