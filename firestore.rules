@@ -380,5 +380,324 @@ service cloud.firestore {
       allow update: if areaAllowed('planer') && currentEditor() && validPlan()
         && request.resource.data.revision == resource.data.revision + 1;
     }
+
+    // BEGIN GENERATED SANDBOX RULES
+    // Run node scripts/sync-sandbox-rules.mjs after changing the production data rules.
+    function sandboxPointer() {
+      return /databases/$(database)/documents/sandboxSettings/current;
+    }
+
+    match /sandboxSettings/current {
+      allow get: if bandMember();
+      allow create, update: if membershipAdmin()
+        && request.resource.data.keys().hasOnly(['generation', 'copiedAt'])
+        && request.resource.data.generation is string && request.resource.data.generation.size() == 36
+        && request.resource.data.copiedAt == request.time
+        && get(/databases/$(database)/documents/sandboxData/$(request.resource.data.generation)).data.owner == request.auth.uid;
+    }
+
+    match /sandboxData/{generation} {
+      function sandboxActive() {
+        return exists(sandboxPointer()) && get(sandboxPointer()).data.generation == generation;
+      }
+
+      allow create: if membershipAdmin() && generation.size() == 36
+        && request.resource.data.keys().hasOnly(['owner', 'createdAt'])
+        && request.resource.data.owner == request.auth.uid && request.resource.data.createdAt == request.time;
+
+      match /{collection}/{record}/{rest=**} {
+        allow create, update: if !sandboxActive() && membershipAdmin()
+          && get(/databases/$(database)/documents/sandboxData/$(generation)).data.owner == request.auth.uid;
+      }
+
+      match /plannerPresence/{uid} {
+        allow read: if sandboxActive() && areaAllowed('planer');
+        allow create, update: if sandboxActive() && areaAllowed('planer') && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['alias', 'updatedAt'])
+          && request.resource.data.alias is string
+          && request.resource.data.alias.size() > 0 && request.resource.data.alias.size() <= 60
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if sandboxActive() && googleUser() && request.auth.uid == uid;
+      }
+
+      match /plannerState/editor {
+        allow get: if sandboxActive() && areaAllowed('planer');
+        allow create, update: if sandboxActive() && areaAllowed('planer')
+          && request.resource.data.keys().hasOnly(['uid', 'updatedAt'])
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if sandboxActive() && googleUser() && resource.data.uid == request.auth.uid;
+      }
+
+      function sandboxEditor() {
+        let editor = get(/databases/$(database)/documents/sandboxData/$(generation)/plannerState/editor).data;
+        return editor.uid == request.auth.uid
+          && request.time - editor.updatedAt < duration.value(90, 's');
+      }
+
+      match /gigSettings/pollParticipants {
+        allow get: if sandboxActive() && areaAllowed('booking');
+        allow create, update: if sandboxActive() && membershipAdmin() && request.resource.data.keys().hasOnly(['participants'])
+          && request.resource.data.participants is map && request.resource.data.participants.size() <= 50;
+      }
+
+      match /gigPolls/{id} {
+        function gigPath() {
+          return /databases/$(database)/documents/sandboxData/$(generation)/gigs/$(id);
+        }
+
+        function email() {
+          return request.auth.token.email.lower();
+        }
+
+        function isVoter(poll) {
+          return googleUser() && verifiedEmail() && email() in poll.participants;
+        }
+
+        function validPoll(revision) {
+          let next = request.resource.data;
+          let gig = get(gigPath()).data;
+          let settings = get(/databases/$(database)/documents/sandboxData/$(generation)/gigSettings/pollParticipants).data;
+          return next.keys().hasOnly(['title', 'date', 'participants', 'votes', 'replacements', 'pending', 'last', 'action', 'revision', 'createdAt', 'completedAt'])
+            && gig.status == 'inquiry' && next.title == gig.title && next.date == gig.date
+            && next.participants == settings.participants && next.participants.size() > 0
+            && next.pending is list && next.pending.size() == next.participants.size()
+            && next.pending.toSet() == next.participants.keys().toSet() && next.votes == {} && next.replacements == {}
+            && next.last == '' && next.action == '' && next.revision == revision
+            && next.createdAt == request.time && next.completedAt == null;
+        }
+
+        function validVote(next, voter) {
+          return next.action == 'vote' && isVoter(resource.data) && email() == voter
+            && next.votes.diff(resource.data.votes).affectedKeys().hasOnly([voter])
+            && next.votes[voter] in ['yes', 'no'] && next.replacements == resource.data.replacements;
+        }
+
+        function validReplacement(next, voter) {
+          let replacement = next.replacements.get(voter, '');
+          return next.action == 'replacement' && next.votes == resource.data.votes
+            && next.replacements.diff(resource.data.replacements).affectedKeys().hasOnly([voter])
+            && replacement is string && replacement.size() <= 120
+            && (replacement == '' || next.votes.get(voter, '') != 'yes') && areaAllowed('booking');
+        }
+
+        function validProgress(next, voter) {
+          let remaining = resource.data.pending.toSet();
+          let covered = next.votes.get(voter, '') == 'yes' || next.replacements.get(voter, '') != '';
+          let expected = covered ? remaining.difference([voter].toSet()) : remaining.union([voter].toSet());
+          return next.pending is list && next.pending.size() == expected.size() && next.pending.toSet() == expected
+            && (expected.size() == 0 ? next.completedAt == request.time && getAfter(gigPath()).data.status == 'accepted'
+              : next.completedAt == null);
+        }
+
+        function validUpdate() {
+          let next = request.resource.data;
+          let voter = next.last;
+          let gig = get(gigPath()).data;
+          return next.diff(resource.data).affectedKeys().hasOnly(['votes', 'replacements', 'pending', 'last', 'action', 'revision', 'completedAt'])
+            && voter in resource.data.participants && resource.data.completedAt == null
+            && next.revision == resource.data.revision + 1 && gig.status == 'inquiry' && gig.date == resource.data.date
+            && (validVote(next, voter) || validReplacement(next, voter)) && validProgress(next, voter);
+        }
+
+        allow get: if sandboxActive() && areaAllowed('booking') || (gigAccess() && isVoter(resource.data));
+        allow create: if sandboxActive() && areaAllowed('booking') && validPoll(1);
+        allow update: if sandboxActive() && validUpdate() && gigAccess();
+        allow update: if sandboxActive() && resource.data.date != request.resource.data.date && areaAllowed('booking') && validPoll(resource.data.revision + 1);
+
+        match /reasons/{voter} {
+          function ownReason() {
+            return googleUser() && verifiedEmail() && email() == voter && gigAccess();
+          }
+
+          function validReason() {
+            let path = /databases/$(database)/documents/sandboxData/$(generation)/gigPolls/$(id);
+            let next = getAfter(path).data;
+            let data = request.resource.data;
+            return data.keys().hasOnly(['text']) && data.text is string && data.text.size() <= 400
+              && next.action == 'vote' && next.last == voter && next.revision == get(path).data.revision + 1
+              && (next.votes[voter] == 'no' || data.text == '');
+          }
+
+          allow get: if sandboxActive() && areaAllowed('booking') || ownReason();
+          allow list: if sandboxActive() && areaAllowed('booking');
+          allow create, update: if sandboxActive() && ownReason() && validReason();
+        }
+      }
+
+      match /gigs/{id} {
+        function gigFields() {
+          return ['title', 'date', 'location', 'venueAddress', 'notes', 'status', 'revision'];
+        }
+
+        function validGig() {
+          let gig = request.resource.data;
+          return gig.title is string && gig.title.size() > 0 && gig.title.size() <= 120
+            && gig.date is string && (gig.date == '' || gig.date.matches('[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}'))
+            && gig.location is string && gig.location.size() <= 160
+            && gig.get('venueAddress', '') is string && gig.get('venueAddress', '').size() <= 400
+            && gig.notes is string && gig.notes.size() <= 2000
+            && gig.get('pollAcceptedDate', '') is string && gig.get('pollAcceptedDate', '').matches('^$|[0-9]{4}-[0-9]{2}-[0-9]{2}')
+            && gig.status in ['inquiry', 'declined', 'accepted', 'confirmed', 'contracted', 'ready', 'followUp', 'completed']
+            && gig.revision is int;
+        }
+
+        function locked() {
+          return 'calendarSync' in resource.data
+            && request.time - resource.data.calendarSync.updatedAt < duration.value(90, 's');
+        }
+
+        function startSync() {
+          let lock = request.resource.data.calendarSync;
+          return !locked() && lock.keys().hasOnly(['token', 'uid', 'updatedAt'])
+            && lock.uid == request.auth.uid && lock.token is string && lock.token.size() == 36
+            && lock.updatedAt == request.time
+            && request.resource.data.calendarSyncedRevision == resource.data.get('calendarSyncedRevision', 0);
+        }
+
+        function finishSync() {
+          return resource.data.calendarSync.uid == request.auth.uid
+            && !('calendarSync' in request.resource.data)
+            && request.resource.data.calendarSyncedRevision in [resource.data.calendarSyncedRevision, resource.data.revision];
+        }
+
+        function restoring() {
+          let version = request.resource.data.historyVersion;
+          return areaAllowed('booking') && version is string && version.size() == 36
+            && get(/databases/$(database)/documents/sandboxData/$(generation)/gigPlanning/$(id)/restores/$(version)).data.owner == request.auth.uid;
+        }
+
+        function changedFields() {
+          return request.resource.data.diff(resource.data).affectedKeys();
+        }
+
+        function acceptingPoll() {
+          let pollPath = /databases/$(database)/documents/sandboxData/$(generation)/gigPolls/$(id);
+          let completed = getAfter(pollPath).data;
+          return completed.completedAt == request.time && get(pollPath).data.completedAt == null
+            && completed.pending.size() == 0 && completed.date == resource.data.date;
+        }
+
+        allow get, list: if sandboxActive() && gigAccess();
+        allow create: if sandboxActive() && request.resource.data.keys().hasOnly(gigFields()) && request.resource.data.revision == 1
+          && request.resource.data.status == 'inquiry' && validGig() && gigAccess();
+        allow create: if sandboxActive() && 'historyVersion' in request.resource.data && request.resource.data.revision == 1
+          && request.resource.data.keys().hasOnly(gigFields().concat(['historyVersion', 'pollAcceptedDate'])) && validGig() && restoring();
+        allow update: if sandboxActive() && changedFields().hasOnly(gigFields()) && request.resource.data.revision == resource.data.revision + 1
+          && !locked() && validGig() && gigAccess();
+        allow update: if sandboxActive() && changedFields().hasAny(['historyVersion']) && changedFields().hasOnly(gigFields().concat(['historyVersion', 'pollAcceptedDate']))
+          && request.resource.data.revision == resource.data.revision + 1 && !locked() && validGig() && restoring();
+        allow update: if sandboxActive() && changedFields().hasOnly(['status', 'revision', 'pollAcceptedDate'])
+          && resource.data.status == 'inquiry' && request.resource.data.status == 'accepted'
+          && request.resource.data.pollAcceptedDate == resource.data.date && request.resource.data.revision == resource.data.revision + 1
+          && !locked() && acceptingPoll() && gigAccess();
+        allow update: if sandboxActive() && changedFields().hasOnly(['calendarSync', 'calendarSyncedRevision'])
+          && (('calendarSync' in request.resource.data && startSync()) || finishSync()) && gigAccess();
+      }
+
+      match /gigPlanning/{id} {
+        function gigPath() {
+          return /databases/$(database)/documents/sandboxData/$(generation)/gigs/$(id);
+        }
+
+        function validDetails() {
+          let data = request.resource.data;
+          return data.keys().hasOnly(['customer', 'customerAddress', 'billingAddress', 'price', 'nextAction', 'revision', 'completedTasks'])
+            && data.customer is string && data.customer.size() <= 400
+            && data.customerAddress is string && data.customerAddress.size() <= 400
+            && data.billingAddress is string && data.billingAddress.size() <= 400
+            && data.price is string && data.price.size() <= 400
+            && data.nextAction is string && data.nextAction.size() <= 400 && data.revision is int
+            && validCompletedTasks(data.get('completedTasks', []));
+        }
+
+        function validCompletedTasks(tasks) {
+          return tasks is list && tasks.size() == tasks.toSet().size()
+            && tasks.hasOnly(['check-inquiry', 'share-poll', 'notify-decline', 'notify-acceptance', 'agree-terms',
+              'send-contract', 'receive-contract', 'settle-schedule', 'settle-technology', 'prepare-setlist',
+              'brief-band', 'play-gig', 'send-invoice', 'record-gema', 'settle-gig']);
+        }
+
+        allow get: if sandboxActive() && areaAllowed('booking');
+        allow create: if sandboxActive() && areaAllowed('booking') && existsAfter(gigPath()) && validDetails() && request.resource.data.revision == 1;
+        allow update: if sandboxActive() && areaAllowed('booking') && exists(gigPath()) && validDetails()
+          && request.resource.data.revision == resource.data.revision + 1;
+
+        function validAuthor() {
+            let data = request.resource.data;
+            return data.author == request.auth.uid && data.createdAt == request.time
+              && data.authorName is string && data.authorName.size() <= 120;
+        }
+
+        function validStatusEvent() {
+            let data = request.resource.data;
+            let previous = exists(gigPath()) ? get(gigPath()).data : {};
+            let next = getAfter(gigPath()).data;
+            return data.keys().hasOnly(['type', 'previousStatus', 'status', 'revision', 'text', 'author', 'authorName', 'createdAt'])
+              && data.type in ['status', 'gig'] && data.status == next.status && data.revision == next.revision
+              && data.get('text', '') is string && data.get('text', '').size() <= 6000
+              && (previous.size() == 0 ? data.type == 'status' && data.previousStatus == '' && next.revision == 1
+                : data.previousStatus == previous.status && next.revision == previous.revision + 1
+                  && (data.type == 'status' ? previous.status != next.status
+                    : previous.status == next.status && data.get('text', '').size() > 0));
+        }
+
+        function validNote() {
+            let data = request.resource.data;
+            return data.keys().hasOnly(['type', 'text', 'author', 'authorName', 'createdAt'])
+              && data.type in ['note', 'dictated', 'details', 'task'] && data.text is string && data.text.size() > 0 && data.text.size() <= 5000;
+        }
+
+        function activeHistoryVersion() {
+          return existsAfter(gigPath()) ? getAfter(gigPath()).data.get('historyVersion', '') : '';
+        }
+
+        function currentHistoryVersion() {
+          return exists(gigPath()) ? get(gigPath()).data.get('historyVersion', '') : '';
+        }
+
+        match /history/{entry} {
+          allow read: if sandboxActive() && areaAllowed('booking') && currentHistoryVersion() == '';
+          allow create: if sandboxActive() && activeHistoryVersion() == '' && gigAccess() && validAuthor() && validStatusEvent();
+          allow create: if sandboxActive() && activeHistoryVersion() == '' && areaAllowed('booking') && validAuthor() && validNote();
+        }
+
+        match /restores/{version} {
+          allow create: if sandboxActive() && areaAllowed('booking') && version.size() == 36
+            && request.resource.data.keys().hasOnly(['owner', 'createdAt'])
+            && request.resource.data.owner == request.auth.uid && request.resource.data.createdAt == request.time;
+
+          match /history/{entry} {
+            function stagedEntry() {
+              let data = request.resource.data;
+              return entry.matches('backup-[0-9]+') && get(/databases/$(database)/documents/sandboxData/$(generation)/gigPlanning/$(id)/restores/$(version)).data.owner == request.auth.uid
+                && data.keys().hasOnly(['type', 'author', 'authorName', 'createdAt', 'previousStatus', 'status', 'revision', 'text'])
+                && data.type in ['status', 'gig', 'note', 'dictated', 'details', 'task']
+                && data.author is string && data.author.size() <= 128 && data.authorName is string && data.authorName.size() <= 120
+                && data.createdAt is timestamp && data.get('text', '') is string && data.get('text', '').size() <= 6000;
+            }
+            allow read: if sandboxActive() && areaAllowed('booking') && currentHistoryVersion() == version;
+            allow create: if sandboxActive() && areaAllowed('booking') && activeHistoryVersion() != version && stagedEntry();
+            allow create: if sandboxActive() && activeHistoryVersion() == version && gigAccess() && validAuthor() && validStatusEvent();
+            allow create: if sandboxActive() && activeHistoryVersion() == version && areaAllowed('booking') && validAuthor() && validNote();
+          }
+        }
+      }
+
+      match /plans/band {
+        function validPlan() {
+          return request.resource.data.keys().hasOnly(['revision', 'plan'])
+            && request.resource.data.plan is string
+            && request.resource.data.plan.size() <= 250000
+            && request.resource.data.revision is int;
+        }
+
+        allow get: if sandboxActive() && areaAllowed('planer');
+        allow create: if sandboxActive() && areaAllowed('planer') && sandboxEditor() && validPlan() && request.resource.data.revision == 1;
+        allow update: if sandboxActive() && areaAllowed('planer') && sandboxEditor() && validPlan()
+          && request.resource.data.revision == resource.data.revision + 1;
+      }
+    }
+    // END GENERATED SANDBOX RULES
   }
 }

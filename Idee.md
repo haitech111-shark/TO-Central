@@ -13,6 +13,7 @@ TO-Central soll für **Törn On!** der gemeinsame Einstieg für Probe, Bühne un
 | Gig-Kalender | Umgesetzt, Einrichtung für die Band ausstehend | Datierte Anfragen vormerken, bestätigte Termine in den Gig-Kalender verschieben und abgesagte Einträge entfernen. |
 | Gigplanung und Historie | Umgesetzt | Grunddaten und private Notizen pflegen, aktuelle nächste Aktion sehen, Änderungen chronologisch auf- und zuklappen. |
 | Bandumfrage | Umgesetzt | Die Band mit einem WhatsApp-Link befragen, Absagen begründen und Vertretungen bis zur Zusage erfassen. |
+| Spielumgebung | Umgesetzt | Die Band kann mit getrennten und bereinigten Testdaten üben. Desktop und Mobil kennzeichnen die Testumgebung rot. |
 | Weitere Bandorganisation | Später | Weitere Abläufe rund um Booking, Technik und Finanzen nach Bedarf ergänzen. |
 
 Der Bühnenmodus ist zurückgestellt. Die Konzepte und offenen Fragen zur Bühnenansicht, Live-Playlist, Set-Regie und zum lokalen WLAN bleiben für eine spätere Wiederaufnahme dokumentiert.

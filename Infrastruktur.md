@@ -59,6 +59,16 @@ Der Ordner `public/` enthält die Web-App und wird öffentlich ausgeliefert. Ban
 
 TO-Central behandelt das Gig-Datum als ganztägigen Termin und überträgt Name, Datum und Veranstaltungsort. Beim Abgleich nutzt die App eine Gig-Kennung, damit sie ihre eigenen Termine wiederfindet. Bereits manuell angelegte Termine werden dabei weder übernommen noch verändert. Der Zugriff läuft über die Google-Sitzung des bearbeitenden Mitglieds und erfordert keinen Server im Spark-Tarif. [Google zum browserbasierten OAuth-Zugriff](https://developers.google.com/identity/oauth2/web/guides/use-token-model)
 
+## Spielumgebung für die Band
+
+Über **Zur Testumgebung** und **Zur Produktion** wechseln Bandmitglieder mit ihrer üblichen Google-Anmeldung zwischen den Ansichten. Das rote Banner kennzeichnet die Testumgebung. Die Bereichsrechte werden aus der Produktion gelesen. Mitgliederverwaltung, Kalenderverbindung und Versand per WhatsApp stehen in der Produktion zur Verfügung. In der Testumgebung zeigt das Gig-Board die vorgesehene Kalenderzuordnung und die Umfrage eine Vorschau der WhatsApp-Nachricht.
+
+Administratoren können in der Testumgebung mit **Produktivdaten übernehmen** eine neue Kopie vorbereiten und nach Bestätigung aktivieren. Sie enthält Plan, Gigs, Planungsdaten, Checklisten, Historie, Umfragen und die Umfrage-Teilnehmerkonfiguration. Preise, Notizen, Absagegründe und Freitext in der Historie werden ersetzt. Kalender-Verbindungen, Bearbeitungssperren und Anmeldedaten werden nicht kopiert. Alle anderen freigegebenen Bandmitglieder erhalten denselben Testbestand mit ihren üblichen Bereichsrechten.
+
+Der aktive Testbestand liegt in einem eigenen Bereich unter `sandboxData`. Ein neuer Bestand wird erst nach vollständiger Übertragung aktiviert. Ein fehlgeschlagener Kopiervorgang lässt den bisherigen Bestand aktiv. Bei einer Aktualisierung lädt die offene Testansicht die neue Kopie. Sicherungen aus der Testumgebung tragen eine Testkennzeichnung und lassen sich nur dort importieren.
+
+Die Testregeln werden aus den Regeln der Produktionsdaten abgeleitet. Nach Änderungen an diesen Regeln führt `node scripts/sync-sandbox-rules.mjs` beide Fassungen zusammen. CI prüft die Übereinstimmung mit `node scripts/sync-sandbox-rules.mjs --check`.
+
 ## Gemeinsamen Bandplan freigeben
 
 Unter **Mitglieder verwalten → Umfrage-Teilnehmende** wählt ein Administrator die üblichen Mitglieder aus den freigeschalteten Google-Adressen aus. Die Auswahl wird beim Erstellen einer Umfrage übernommen. Zum Abstimmen muss das Konto ausgewählt sein und Zugriff auf **Gigs** oder **Gigplanung** haben. Gigplanung darf Umfragen starten, Vertretungen eintragen und Absagegründe lesen. Andere Teilnehmende sehen den Status der Stimmen und Vertretungen. Ein eigener Absagegrund bleibt über **Stimme ändern** zugänglich.

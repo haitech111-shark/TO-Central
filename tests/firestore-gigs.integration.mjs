@@ -36,7 +36,9 @@ async function request(method, path, token, values, expected) {
     body = JSON.stringify(path === ':commit' ? values : { fields: fields(values) });
   }
   const response = await fetch(`${root}${path === ':commit' ? '' : '/'}${path}`, { method, headers, body });
-  assert.equal(response.status, expected, `${method} ${path}: ${await response.text()}`);
+  const raw = await response.text();
+  assert.equal(response.status, expected, `${method} ${path}: ${raw}`);
+  return raw ? JSON.parse(raw) : {};
 }
 
 const member = memberToken('test-member', 'member@example.test');
@@ -261,4 +263,62 @@ await request('POST', ':commit', admin, { writes: [{
     status: 'accepted', revision: 2, text: 'Umfrage erfolgreich', author: 'test-admin', authorName: 'Admin' }) },
   updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
 }] }, 200);
-console.log('Gig, calendar, private planning, backup, polls and checklist rules verified.');
+
+const testGeneration = '00000000-0000-4000-8000-000000000042';
+const sandboxRoot = `sandboxData/${testGeneration}`;
+const activateSandbox = generation => ({ writes: [{
+  update: { name: `${prefix}/sandboxSettings/current`, fields: fields({ generation }) },
+  updateTransforms: [{ fieldPath: 'copiedAt', setToServerValue: 'REQUEST_TIME' }],
+}] });
+const sandboxDescriptor = generation => ({ writes: [{
+  update: { name: `${prefix}/sandboxData/${generation}`, fields: fields({ owner: 'test-admin' }) },
+  updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
+}] });
+await request('POST', ':commit', member, sandboxDescriptor(testGeneration), 403);
+await request('POST', ':commit', admin, sandboxDescriptor(testGeneration), 200);
+await request('PATCH', `${sandboxRoot}/gigs/first`, member, gig, 403);
+await request('PATCH', `${sandboxRoot}/gigs/first`, admin, { ...gig, title: 'Test copy' }, 200);
+await request('PATCH', `${sandboxRoot}/gigPlanning/first`, admin, { ...privateDetails, price: '1650 EUR' }, 200);
+await request('PATCH', `${sandboxRoot}/gigSettings/pollParticipants`, admin, { participants: { [voterAddress]: 'Member' } }, 200);
+await request('GET', `${sandboxRoot}/gigs/first`, member, undefined, 403);
+await request('POST', ':commit', member, activateSandbox(testGeneration), 403);
+await request('POST', ':commit', admin, activateSandbox(testGeneration), 200);
+await request('GET', 'sandboxSettings/current', member, undefined, 200);
+await request('GET', `${sandboxRoot}/gigs/first`, outsider, undefined, 403);
+await request('GET', `${sandboxRoot}/gigPlanning/first`, member, undefined, 403);
+await request('GET', `${sandboxRoot}/gigPlanning/first`, organization, undefined, 200);
+await request('PATCH', `${sandboxRoot}/gigSettings/calendars`, admin, settings, 403);
+
+const sandboxPollName = `${prefix}/${sandboxRoot}/gigPolls/first`;
+const sandboxPoll = { ...poll, title: 'Test copy', date: '', participants: { [voterAddress]: 'Member' }, pending: [voterAddress] };
+await request('POST', ':commit', organization, { writes: [{
+  update: { name: sandboxPollName, fields: fields(sandboxPoll) },
+  updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
+}] }, 200);
+const sandboxVote = { ...ownVote, votes: { [voterAddress]: 'yes' }, last: voterAddress };
+await request('POST', ':commit', member, { writes: [{
+  update: { name: sandboxPollName, fields: fields(sandboxVote) }, updateMask: { fieldPaths: Object.keys(sandboxVote) },
+  updateTransforms: [{ fieldPath: 'completedAt', setToServerValue: 'REQUEST_TIME' }],
+}, {
+  update: { name: `${sandboxPollName}/reasons/${voterAddress}`, fields: fields({ text: '' }) },
+}, {
+  update: { name: `${prefix}/${sandboxRoot}/gigs/first`, fields: fields({ status: 'accepted', revision: 2, pollAcceptedDate: '' }) },
+  updateMask: { fieldPaths: ['status', 'revision', 'pollAcceptedDate'] },
+}, {
+  update: { name: `${prefix}/${sandboxRoot}/gigPlanning/first/history/status-2`, fields: fields({ type: 'status', previousStatus: 'inquiry',
+    status: 'accepted', revision: 2, text: 'Umfrage erfolgreich', author: 'test-member', authorName: 'Member' }) },
+  updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
+}] }, 200);
+const tested = await request('GET', `${sandboxRoot}/gigs/first`, member, undefined, 200);
+const live = await request('GET', 'gigs/first', member, undefined, 200);
+assert.equal(tested.fields.status.stringValue, 'accepted');
+assert.equal(live.fields.status.stringValue, 'confirmed');
+assert.equal(live.fields.title.stringValue, gig.title);
+await request('GET', `${sandboxRoot}/gigPlanning/first/history/status-2`, organization, undefined, 200);
+
+const newGeneration = '00000000-0000-4000-8000-000000000043';
+await request('POST', ':commit', admin, sandboxDescriptor(newGeneration), 200);
+await request('POST', ':commit', admin, activateSandbox(newGeneration), 200);
+await request('GET', `${sandboxRoot}/gigs/first`, member, undefined, 403);
+await request('PATCH', `${sandboxRoot}/gigs/first`, member, { ...gig, revision: 3 }, 403);
+console.log('Production and sandbox rules verified, including poll isolation and replacement of the active snapshot.');

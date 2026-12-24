@@ -20,7 +20,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Fachlogik testen
-        run: node --test
+        run: node scripts/sync-sandbox-rules.mjs --check && node --test
       - name: App-Dateien versionieren
         run: |
           node --input-type=module <<'JS'

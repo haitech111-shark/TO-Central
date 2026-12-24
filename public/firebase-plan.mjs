@@ -11,8 +11,9 @@ import { needsCalendarSync } from './gig-calendar.mjs';
 import { calendarEventsScope } from './google-calendar.mjs';
 import { changeGigChecklist, statusHistory } from './gigs.mjs';
 import { changePoll, createPoll } from './gig-poll.mjs';
+import { sandboxGig, sandboxHistory, sandboxPlanning, sandboxReason } from './sandbox.mjs';
 
-export async function connectPlan() {
+export async function connectPlan({ sandbox = false } = {}) {
   const response = await fetch('/__/firebase/init.json');
   if (!response.ok) throw new Error('Firebase configuration unavailable.');
   const config = await response.json();
@@ -23,17 +24,32 @@ export async function connectPlan() {
   });
   const auth = getAuth(app);
   const database = getFirestore(app);
-  const reference = doc(database, 'plans', 'band');
-  const editorReference = doc(database, 'plannerState', 'editor');
-  const presence = collection(database, 'plannerPresence');
-  const calendarConfigReference = doc(database, 'gigSettings', 'calendars');
+  let sandboxGeneration;
+  const sandboxPointer = doc(database, 'sandboxSettings', 'current');
+  function dataPath(segments) {
+    if (!sandbox) return segments;
+    if (!sandboxGeneration) throw new Error('No sandbox snapshot is active.');
+    return ['sandboxData', sandboxGeneration, ...segments];
+  }
+  const dataDoc = (...segments) => doc(database, ...dataPath(segments));
+  const dataCollection = (...segments) => collection(database, ...dataPath(segments));
+  const planReference = () => dataDoc('plans', 'band');
+  const editorReference = () => dataDoc('plannerState', 'editor');
+  const presence = () => dataCollection('plannerPresence');
+  function calendarRef() {
+    if (sandbox) throw new Error('Google Calendar is unavailable in the sandbox.');
+    return doc(database, 'gigSettings', 'calendars');
+  }
+  function productionOnly() {
+    if (sandbox) throw new Error('Production settings cannot be edited in the sandbox.');
+  }
   const accessReference = doc(database, 'appSettings', 'areaAccess');
-  const pollSettings = doc(database, 'gigSettings', 'pollParticipants');
+  const pollSettings = () => dataDoc('gigSettings', 'pollParticipants');
   const leaseMs = 90000;
   const fresh = record => record?.updatedAt?.toMillis() > Date.now() - leaseMs;
   const historyEntry = data => ({ ...data, author: auth.currentUser.uid,
     authorName: (auth.currentUser.displayName ?? 'Bandmitglied').slice(0, 120), createdAt: serverTimestamp() });
-  const planningRef = id => doc(database, 'gigPlanning', id);
+  const planningRef = id => dataDoc('gigPlanning', id);
   const restoreRef = (id, version) => doc(planningRef(id), 'restores', version);
   const historyRef = (id, version) => version
     ? collection(restoreRef(id, version), 'history') : collection(planningRef(id), 'history');
@@ -44,7 +60,7 @@ export async function connectPlan() {
 
   async function exportGig(initial) {
     const id = initial.id;
-    const gigRef = doc(database, 'gigs', id);
+    const gigRef = dataDoc('gigs', id);
     let gig = initial;
     for (let attempt = 0; attempt < 2; attempt++) {
       const details = (await getDocFromServer(planningRef(id))).data() ?? {};
@@ -56,31 +72,101 @@ export async function connectPlan() {
     throw new Error('Gig changed during backup.');
   }
 
+  async function copyProductionToSandbox(report) {
+    if (!sandbox) throw new Error('Switch to the sandbox before refreshing its data.');
+    const owner = auth.currentUser.uid;
+    const baseline = (await getDocFromServer(sandboxPointer)).data()?.generation;
+    const generation = crypto.randomUUID();
+    const target = doc(database, 'sandboxData', generation);
+    await setDoc(target, { owner, createdAt: serverTimestamp() });
+    let batch = writeBatch(database);
+    let queued = 0;
+    async function flush() {
+      if (!queued) return;
+      if (auth.currentUser?.uid !== owner) throw new Error('The active user changed during the copy.');
+      await batch.commit();
+      batch = writeBatch(database);
+      queued = 0;
+    }
+    async function stage(segments, data) {
+      batch.set(doc(target, ...segments), data);
+      queued++;
+      if (queued >= 80) await flush();
+    }
+    const [setlist, gigs, settings] = await Promise.all([
+      getDocFromServer(doc(database, 'plans', 'band')),
+      getDocsFromServer(collection(database, 'gigs')),
+      getDocFromServer(doc(database, 'gigSettings', 'pollParticipants')),
+    ]);
+    if (setlist.exists()) await stage(['plans', 'band'], setlist.data());
+    if (settings.exists()) await stage(['gigSettings', 'pollParticipants'], settings.data());
+    for (const [index, record] of gigs.docs.entries()) {
+      report(index, gigs.size);
+      const { id } = record;
+      const gig = record.data();
+      const detailsReference = doc(database, 'gigPlanning', id);
+      const historyReference = gig.historyVersion
+        ? collection(detailsReference, 'restores', gig.historyVersion, 'history') : collection(detailsReference, 'history');
+      const [details, history, poll] = await Promise.all([
+        getDocFromServer(detailsReference), getDocsFromServer(historyReference), getDocFromServer(doc(database, 'gigPolls', id)),
+      ]);
+      await stage(['gigs', id], sandboxGig(gig, index));
+      if (details.exists()) await stage(['gigPlanning', id], sandboxPlanning(details.data(), index));
+      for (const event of history.docs) await stage(['gigPlanning', id, 'history', event.id], sandboxHistory(event.data()));
+      if (poll.exists()) {
+        await stage(['gigPolls', id], poll.data());
+        const reasons = await getDocsFromServer(collection(database, 'gigPolls', id, 'reasons'));
+        for (const reason of reasons.docs) await stage(['gigPolls', id, 'reasons', reason.id], sandboxReason(reason.data()));
+      }
+    }
+    await flush();
+    await runTransaction(database, async transaction => {
+      const current = (await transaction.get(sandboxPointer)).data()?.generation;
+      if (current !== baseline) throw new Error('The sandbox was refreshed by another administrator.');
+      if (auth.currentUser?.uid !== owner) throw new Error('The active user changed during the copy.');
+      transaction.set(sandboxPointer, { generation, copiedAt: serverTimestamp() });
+    });
+    return gigs.size;
+  }
+
   return {
     observeUser: callback => onAuthStateChanged(auth, callback),
+    async initializeSandbox() {
+      sandboxGeneration = (await getDocFromServer(sandboxPointer)).data()?.generation;
+      return sandboxGeneration;
+    },
+    watchSandbox(callback, error) {
+      return onSnapshot(sandboxPointer, { includeMetadataChanges: true }, snapshot => {
+        if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) callback(snapshot.data()?.generation);
+      }, error);
+    },
+    copyProductionToSandbox,
     readAccessMatrix: async () => (await getDocFromServer(accessReference)).data(),
-    saveAccessMatrix: matrix => setDoc(accessReference, matrix),
-    async readPollParticipants() { return (await getDocFromServer(pollSettings)).data()?.participants ?? {}; },
-    savePollParticipants: participants => setDoc(pollSettings, { participants }),
+    saveAccessMatrix(matrix) {
+      productionOnly();
+      return setDoc(accessReference, matrix);
+    },
+    async readPollParticipants() { return (await getDocFromServer(pollSettings())).data()?.participants ?? {}; },
+    savePollParticipants: participants => setDoc(pollSettings(), { participants }),
     watchGigPoll(id, receive, onError) {
       const handles = [];
       const listen = (reference, callback) => handles.push(onSnapshot(reference, { includeMetadataChanges: true }, snapshot => {
         if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) callback(snapshot);
       }, onError));
-      const reference = doc(database, 'gigPolls', id);
+      const reference = dataDoc('gigPolls', id);
       listen(reference, snapshot => receive('poll', snapshot.data() ?? null));
-      listen(doc(database, 'gigs', id), snapshot => receive('gig', snapshot.data() ?? null));
+      listen(dataDoc('gigs', id), snapshot => receive('gig', snapshot.data() ?? null));
       return () => handles.forEach(cancel => cancel());
     },
-    readPollReason: async (id, email) => (await getDocFromServer(doc(database, 'gigPolls', id, 'reasons', email))).data()?.text ?? '',
+    readPollReason: async (id, email) => (await getDocFromServer(dataDoc('gigPolls', id, 'reasons', email))).data()?.text ?? '',
     async readPollReasons(id) {
-      const records = await getDocsFromServer(collection(database, 'gigPolls', id, 'reasons'));
+      const records = await getDocsFromServer(dataCollection('gigPolls', id, 'reasons'));
       return Object.fromEntries(records.docs.map(record => [record.id, record.data().text]));
     },
     createGigPoll: id => runTransaction(database, async transaction => {
-      const reference = doc(database, 'gigPolls', id);
+      const reference = dataDoc('gigPolls', id);
       const [gigSnapshot, existing, config] = await Promise.all([
-        transaction.get(doc(database, 'gigs', id)), transaction.get(reference), transaction.get(pollSettings),
+        transaction.get(dataDoc('gigs', id)), transaction.get(reference), transaction.get(pollSettings()),
       ]);
       const gig = gigSnapshot.data();
       const participants = config.data()?.participants ?? {};
@@ -95,8 +181,8 @@ export async function connectPlan() {
       return true;
     }),
     updateGigPoll: (id, email, action, value, reason = '') => runTransaction(database, async transaction => {
-      const reference = doc(database, 'gigPolls', id);
-      const gigReference = doc(database, 'gigs', id);
+      const reference = dataDoc('gigPolls', id);
+      const gigReference = dataDoc('gigs', id);
       const [pollSnapshot, gigSnapshot] = await Promise.all([transaction.get(reference), transaction.get(gigReference)]);
       const gig = gigSnapshot.data();
       const current = pollSnapshot.data();
@@ -115,11 +201,12 @@ export async function connectPlan() {
       }
       return true;
     }),
-    watchCalendarConfig: (callback, error) => onSnapshot(calendarConfigReference, { includeMetadataChanges: true }, snapshot => {
+    watchCalendarConfig: (callback, error) => onSnapshot(calendarRef(), { includeMetadataChanges: true }, snapshot => {
       if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) callback(snapshot.data());
     }, error),
-    saveCalendarConfig: config => setDoc(calendarConfigReference, config),
+    saveCalendarConfig: config => setDoc(calendarRef(), config),
     async authorizeCalendar() {
+      if (sandbox) throw new Error('Google Calendar is unavailable in the sandbox.');
       const provider = new GoogleAuthProvider();
       provider.addScope(calendarEventsScope);
       const result = await reauthenticateWithPopup(auth.currentUser, provider);
@@ -127,12 +214,12 @@ export async function connectPlan() {
       if (!token) throw new Error('Calendar authorization unavailable.');
       return token;
     },
-    watchGigs: (callback, error) => onSnapshot(collection(database, 'gigs'), { includeMetadataChanges: true }, snapshot => {
+    watchGigs: (callback, error) => onSnapshot(dataCollection('gigs'), { includeMetadataChanges: true }, snapshot => {
       if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
       callback(snapshot.docs.map(record => ({ ...record.data(), id: record.id })));
     }, error),
     async exportGigs() {
-      const snapshot = await getDocsFromServer(collection(database, 'gigs'));
+      const snapshot = await getDocsFromServer(dataCollection('gigs'));
       const result = [];
       for (const record of snapshot.docs) result.push(await exportGig({ ...record.data(), id: record.id }));
       return result;
@@ -141,7 +228,7 @@ export async function connectPlan() {
       const { id, ...gig } = record.gig;
       const version = crypto.randomUUID();
       const uid = auth.currentUser.uid;
-      const reference = doc(database, 'gigs', id);
+      const reference = dataDoc('gigs', id);
       const initial = await getDocFromServer(reference);
       if (fresh(initial.data()?.calendarSync)) return 'calendar-busy';
       await setDoc(restoreRef(id, version), { owner: uid, createdAt: serverTimestamp() });
@@ -166,7 +253,7 @@ export async function connectPlan() {
       });
     },
     saveGig: (id, gig, expectedRevision) => runTransaction(database, async transaction => {
-      const reference = doc(database, 'gigs', id);
+      const reference = dataDoc('gigs', id);
       const current = await transaction.get(reference);
       const data = current.data();
       if ((data?.revision ?? 0) !== expectedRevision) return false;
@@ -181,7 +268,7 @@ export async function connectPlan() {
       let details, history;
       const publish = () => { if (details && history) onChange({ details, history }); };
       const unsubscribes = [
-        onSnapshot(doc(database, 'gigPlanning', id), { includeMetadataChanges: true }, snapshot => {
+        onSnapshot(dataDoc('gigPlanning', id), { includeMetadataChanges: true }, snapshot => {
           if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
           details = snapshot.data() ?? {};
           publish();
@@ -195,10 +282,10 @@ export async function connectPlan() {
       return () => unsubscribes.forEach(cancel => cancel());
     },
     saveGigPlanning: (id, details, expectedRevision, changes, eventId) => runTransaction(database, async transaction => {
-      const reference = doc(database, 'gigPlanning', id);
+      const reference = dataDoc('gigPlanning', id);
       const current = (await transaction.get(reference)).data();
       if ((current?.revision ?? 0) !== expectedRevision) return false;
-      const gig = (await transaction.get(doc(database, 'gigs', id))).data();
+      const gig = (await transaction.get(dataDoc('gigs', id))).data();
       transaction.set(reference, details);
       transaction.set(doc(historyRef(id, gig.historyVersion), eventId), historyEntry({ type: 'details', text: changes.join('\n') }));
       return true;
@@ -206,7 +293,7 @@ export async function connectPlan() {
     saveGigChecklist: (id, task, done, eventId) => runTransaction(database, async transaction => {
       const reference = planningRef(id);
       const [gigSnapshot, detailsSnapshot] = await Promise.all([
-        transaction.get(doc(database, 'gigs', id)), transaction.get(reference),
+        transaction.get(dataDoc('gigs', id)), transaction.get(reference),
       ]);
       const gig = gigSnapshot.data();
       const result = gig && changeGigChecklist(gig, detailsSnapshot.data() ?? {}, task, done);
@@ -217,11 +304,12 @@ export async function connectPlan() {
       return true;
     }),
     addGigNote: (id, eventId, type, text) => runTransaction(database, async transaction => {
-      const gig = (await transaction.get(doc(database, 'gigs', id))).data();
+      const gig = (await transaction.get(dataDoc('gigs', id))).data();
       transaction.set(doc(historyRef(id, gig.historyVersion), eventId), historyEntry({ type, text }));
     }),
     beginCalendarSync: (id, token) => runTransaction(database, async transaction => {
-      const reference = doc(database, 'gigs', id);
+      if (sandbox) return;
+      const reference = dataDoc('gigs', id);
       const gig = (await transaction.get(reference)).data();
       if (!gig || !needsCalendarSync(gig)) return;
       if (fresh(gig.calendarSync)) return 'busy';
@@ -232,7 +320,8 @@ export async function connectPlan() {
       return { ...gig, id };
     }),
     finishCalendarSync: (id, token, success) => runTransaction(database, async transaction => {
-      const reference = doc(database, 'gigs', id);
+      if (sandbox) return false;
+      const reference = dataDoc('gigs', id);
       const gig = (await transaction.get(reference)).data();
       if (gig?.calendarSync?.token !== token || gig.calendarSync.uid !== auth.currentUser?.uid) return false;
       transaction.update(reference, {
@@ -253,6 +342,7 @@ export async function connectPlan() {
         organization: admin || (membership?.enabled === true && membership.role === 'organization'), alias: state?.alias ?? membership?.alias ?? '' };
     },
     async setOwnAlias(uid, alias) {
+      productionOnly();
       const profile = doc(database, 'members', uid);
       if ((await getDocFromServer(profile)).exists()) return updateDoc(profile, { alias });
       return updateDoc(doc(database, 'memberEmails', auth.currentUser.email.toLowerCase()), { alias });
@@ -261,13 +351,22 @@ export async function connectPlan() {
       const snapshot = await getDocsFromServer(collection(database, 'memberEmails'));
       return snapshot.docs.map(record => ({ email: record.id, ...record.data() }));
     },
-    setMemberAccess: (email, enabled, alias, role) => setDoc(doc(database, 'memberEmails', email),
-      { enabled, ...(alias === undefined ? {} : { alias }), ...(role === undefined ? {} : { role }) }, { merge: true }),
-    setMemberRole: (email, role) => updateDoc(doc(database, 'memberEmails', email), { role }),
-    setMemberAlias: (email, alias) => updateDoc(doc(database, 'memberEmails', email), { alias }),
+    setMemberAccess(email, enabled, alias, role) {
+      productionOnly();
+      return setDoc(doc(database, 'memberEmails', email),
+        { enabled, ...(alias === undefined ? {} : { alias }), ...(role === undefined ? {} : { role }) }, { merge: true });
+    },
+    setMemberRole(email, role) {
+      productionOnly();
+      return updateDoc(doc(database, 'memberEmails', email), { role });
+    },
+    setMemberAlias(email, alias) {
+      productionOnly();
+      return updateDoc(doc(database, 'memberEmails', email), { alias });
+    },
     startPresence(account, onChange, onError) {
       const { uid } = account;
-      const ownPresence = doc(presence, uid);
+      const ownPresence = doc(presence(), uid);
       let ownAlias;
       let sharedAlias;
       const currentAlias = () => (ownAlias || sharedAlias || account.displayName?.trim() || 'Bandmitglied').slice(0, 60);
@@ -283,10 +382,10 @@ export async function connectPlan() {
         claiming = true;
         try {
           return await runTransaction(database, async transaction => {
-            const current = (await transaction.get(editorReference)).data();
+            const current = (await transaction.get(editorReference())).data();
             if (stopped || (mode === 'automatic' && fresh(current))
               || (mode === 'renew' && (!fresh(current) || current.uid !== uid))) return false;
-            transaction.set(editorReference, { uid, updatedAt: serverTimestamp() });
+            transaction.set(editorReference(), { uid, updatedAt: serverTimestamp() });
             return true;
           });
         } finally {
@@ -317,12 +416,12 @@ export async function connectPlan() {
       }
 
       const unsubscribe = [
-        onSnapshot(presence, { includeMetadataChanges: true }, snapshot => {
+        onSnapshot(presence(), { includeMetadataChanges: true }, snapshot => {
           if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
           people = snapshot.docs.map(record => ({ uid: record.id, ...record.data() }));
           publish();
         }, onError),
-        onSnapshot(editorReference, { includeMetadataChanges: true }, snapshot => {
+        onSnapshot(editorReference(), { includeMetadataChanges: true }, snapshot => {
           if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
           editor = snapshot.data();
           editorLoaded = true;
@@ -361,8 +460,8 @@ export async function connectPlan() {
             Promise.allSettled([
               deleteDoc(ownPresence),
               runTransaction(database, async transaction => {
-                if ((await transaction.get(editorReference)).data()?.uid === uid) {
-                  transaction.delete(editorReference);
+                if ((await transaction.get(editorReference())).data()?.uid === uid) {
+                  transaction.delete(editorReference());
                 }
               }),
             ]),
@@ -371,7 +470,7 @@ export async function connectPlan() {
         },
       };
     },
-    watch: (callback, error) => onSnapshot(reference, { includeMetadataChanges: true }, snapshot => {
+    watch: (callback, error) => onSnapshot(planReference(), { includeMetadataChanges: true }, snapshot => {
       if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
       if (!snapshot.exists()) {
         callback(null, 0);
@@ -388,12 +487,12 @@ export async function connectPlan() {
       const serialized = JSON.stringify(readPlan(plan));
       if (serialized.length > 250000) throw new Error('Shared plan exceeds size limit.');
       return runTransaction(database, async transaction => {
-        const editor = (await transaction.get(editorReference)).data();
+        const editor = (await transaction.get(editorReference())).data();
         if (editor?.uid !== auth.currentUser?.uid || !fresh(editor)) return 'editor';
-        const current = await transaction.get(reference);
+        const current = await transaction.get(planReference());
         const revision = current.exists() ? current.data().revision : 0;
         if (revision !== expectedRevision) return false;
-        transaction.set(reference, { plan: serialized, revision: revision + 1 });
+        transaction.set(planReference(), { plan: serialized, revision: revision + 1 });
         return true;
       });
     },

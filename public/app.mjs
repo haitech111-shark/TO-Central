@@ -2,18 +2,24 @@ import { demo } from './demo.mjs';
 import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overviewColumns, collectionSets, saveCollection, addSet, removeSet, markingId, markings } from './planner.mjs';
 import { makeOverviewPdf } from './overview-pdf.mjs';
 import { changeGigChecklist, gigChecklist, gigStatuses, prepareGig, preparePlanning, planningFields, statusHistory, nextGigAction } from './gigs.mjs';
-import { needsCalendarSync, syncCalendarEvent } from './gig-calendar.mjs';
+import { calendarTarget, needsCalendarSync, syncCalendarEvent } from './gig-calendar.mjs';
 import { googleCalendar } from './google-calendar.mjs';
 import { areaNames, defaultAccess, canAccessArea } from './access.mjs';
 import { createGigBackup, readGigBackup } from './gig-backup.mjs';
 import { pollDateLabel, pollShareText } from './gig-poll.mjs';
+import { sandboxGig, sandboxHistory, sandboxPlanning } from './sandbox.mjs';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
 const status = document.querySelector('#status');
-const storageKey = 'to-central-plan-v1';
-const gigStorageKey = 'to-central-gigs-v1';
-const planningStorageKey = 'to-central-gig-planning-v1';
+const sandboxMode = new URLSearchParams(location.search).get('umgebung') === 'test';
+const fieldScope = sandboxMode ? 'test-' : '';
+const storageKey = `to-central-${fieldScope}plan-v1`;
+const gigStorageKey = `to-central-${fieldScope}gigs-v1`;
+const planningStorageKey = `to-central-${fieldScope}gig-planning-v1`;
+let sandboxGeneration;
+let stopWatchingSandbox;
+let refreshingSandbox = false;
 const plannerModeKey = 'to-central-planner-mode';
 const narrowScreen = matchMedia('(max-width: 580px), (max-width: 960px) and (hover: none) and (pointer: coarse)');
 let plannerModePreference;
@@ -183,10 +189,13 @@ function renderAccess() {
 async function startHostedPlan() {
   try {
     const { connectPlan } = await import('./firebase-plan.mjs');
-    cloud = await connectPlan();
+    cloud = await connectPlan({ sandbox: sandboxMode });
     cloud.observeUser(account => {
       stopWatching?.();
       stopWatching = undefined;
+      stopWatchingSandbox?.();
+      stopWatchingSandbox = undefined;
+      sandboxGeneration = undefined;
       stopWatchingGigs?.();
       stopPlanning();
       stopPollView();
@@ -223,16 +232,23 @@ async function startHostedPlan() {
         if (user !== account) return;
         if (!profile.enabled) { accessState = 'denied'; render(); return; }
         const matrix = await cloud.readAccessMatrix();
+        const generation = sandboxMode ? await cloud.initializeSandbox() : undefined;
         if (user !== account) return;
         memberAdmin = profile.admin;
         memberOrganization = profile.organization;
         ownAlias = profile.alias;
         ownUidAdmin = profile.uidAdmin;
         accessMatrix = matrix;
+        sandboxGeneration = generation;
         accessState = 'ready';
-        if (memberAdmin && location.hash === '#mitglieder') void refreshMembers();
+        if (!sandboxMode && memberAdmin && location.hash === '#mitglieder') void refreshMembers();
         render();
-        if (areaAvailable('planer')) startPlanWatching(account);
+        if (sandboxMode) {
+          stopWatchingSandbox = cloud.watchSandbox(current => {
+            if (user === account && current !== generation) location.reload();
+          }, () => message('Der Stand der Testumgebung konnte nicht geprüft werden.'));
+        }
+        if ((!sandboxMode || generation) && areaAvailable('planer')) startPlanWatching(account);
       }).catch(error => {
         if (user !== account) return;
         accessState = error.code === 'permission-denied' ? 'denied' : 'error';
@@ -426,9 +442,66 @@ function moveSetOnBoard(source, target, after = false) {
   render();
 }
 
+function renderEnvironment() {
+  document.body.dataset.environment = sandboxMode ? 'test' : 'production';
+  document.querySelector('#sandbox-label').hidden = !sandboxMode;
+  const destination = new URL(location.href);
+  if (sandboxMode) destination.searchParams.delete('umgebung');
+  else destination.searchParams.set('umgebung', 'test');
+  document.querySelector('#environment-controls').innerHTML = `
+    <a class="environment-switch" href="${html(destination.href)}">${sandboxMode ? 'Zur Produktion' : 'Zur Testumgebung'}</a>
+    ${sandboxMode && (!hosted || (accessState === 'ready' && memberAdmin))
+      ? button('Produktivdaten übernehmen', 'sandbox-refresh', refreshingSandbox ? 'disabled' : '') : ''}`;
+}
+
+function copyLocalSandbox() {
+  const source = JSON.parse(localStorage.getItem('to-central-gigs-v1') ?? '[]');
+  const details = JSON.parse(localStorage.getItem('to-central-gig-planning-v1') ?? '{}');
+  const planning = Object.fromEntries(source.filter(gig => details[gig.id]).map((gig, index) => {
+    const data = details[gig.id];
+    return [gig.id, { details: sandboxPlanning(data.details, index), history: data.history.map(sandboxHistory) }];
+  }));
+  const planData = localStorage.getItem('to-central-plan-v1');
+  localStorage.setItem(storageKey, planData ?? JSON.stringify(demo));
+  localStorage.setItem(gigStorageKey, JSON.stringify(source.map(sandboxGig)));
+  localStorage.setItem(planningStorageKey, JSON.stringify(planning));
+  return source.length;
+}
+
+function openSandboxRefresh() {
+  if (!sandboxMode || refreshingSandbox || (hosted && (!memberAdmin || accessState !== 'ready'))) return;
+  const account = user;
+  const element = form('Testdaten neu befüllen', `<p>Die bisherigen Testdaten werden durch eine neue Kopie ersetzt. Preise, Notizen und vertrauliche Texte in der Historie werden durch Beispieldaten ersetzt.</p>
+    <label class="checkbox"><input name="confirm" type="checkbox" required> Ich möchte die vorhandenen Testdaten ersetzen.</label>
+    <p id="sandbox-copy-progress" role="status"></p>`, async () => {
+    if (user !== account || refreshingSandbox) return false;
+    refreshingSandbox = true;
+    renderEnvironment();
+    const progress = element.querySelector('#sandbox-copy-progress');
+    progress.textContent = 'Testdaten werden vorbereitet.';
+    try {
+      if (hosted) {
+        await cloud.copyProductionToSandbox((current, total) => {
+          progress.textContent = `Gigs werden kopiert (${current} von ${total}).`;
+        });
+      } else {
+        copyLocalSandbox();
+        location.reload();
+      }
+      return true;
+    } catch { throw new Error('Die Testdaten konnten nicht vollständig kopiert werden. Bitte versuche es erneut.'); }
+    finally {
+      refreshingSandbox = false;
+      renderEnvironment();
+    }
+  }, 'Testdaten ersetzen');
+  dialog.dataset.area = 'gigs';
+}
+
 function render() {
   const mobile = plannerMode() === 'mobile';
   document.body.dataset.plannerMode = mobile ? 'mobile' : 'desktop';
+  renderEnvironment();
   const bottomNav = document.querySelector('#mobile-navigation');
   bottomNav.hidden = true;
   document.querySelector('.brand').href = mobile ? '#home' : '#planer';
@@ -437,13 +510,21 @@ function render() {
     renderAccess();
     return;
   }
+  if (hosted && sandboxMode && !sandboxGeneration) {
+    document.querySelector('#navigation').innerHTML = reloadButton() + logoutButton();
+    app.innerHTML = `<header><div><h1>Testumgebung</h1><p class="subtle">${memberAdmin
+      ? 'Übernimm die Produktivdaten, um die Spielumgebung für die Band einzurichten.'
+      : 'Die Spielumgebung wird verfügbar, sobald ein Administrator die Testdaten bereitstellt.'}</p></div>
+      ${mobile ? logoutButton() : ''}</header>`;
+    return;
+  }
   const [route, parameters] = location.hash.slice(1).split('?', 2);
   const mobileRoute = new URLSearchParams(parameters);
   const pollId = route === 'umfrage' ? mobileRoute.get('gig') : null;
   if (pollView && pollView.id !== pollId) stopPollView();
   const visiblePages = Object.fromEntries(Object.entries(pages).filter(([page]) =>
     areaAvailable(page)));
-  if (memberAdmin) visiblePages.mitglieder = 'Mitglieder verwalten';
+  if (!sandboxMode && memberAdmin) visiblePages.mitglieder = 'Mitglieder verwalten';
   const fallback = areaAvailable('planer') ? 'planer' : Object.keys(visiblePages)[0];
   const page = route === 'umfrage' ? 'umfrage' : mobile && (route === 'home' || !route) ? 'home'
     : Object.hasOwn(visiblePages, route) ? route : fallback;
@@ -927,7 +1008,7 @@ window.visualViewport?.addEventListener('scroll', updateDialogViewport);
 window.addEventListener('resize', updateDialogViewport);
 
 function renderGigBoard() {
-  if (hosted && !stopWatchingCalendarConfig) {
+  if (hosted && !sandboxMode && !stopWatchingCalendarConfig) {
     const account = user;
     stopWatchingCalendarConfig = cloud.watchCalendarConfig(config => {
       if (user !== account) return;
@@ -989,6 +1070,7 @@ function renderGigBoard() {
           ${gig.pollAcceptedDate === gig.date ? '<p class="poll-success">✓ Umfrage erfolgreich</p>' : ''}
           ${gig.venueAddress ? `<p>${html(gig.venueAddress)}</p>` : ''}
           ${gig.notes ? `<p class="gig-notes">${html(gig.notes)}</p>` : ''}
+          ${sandboxMode ? sandboxCalendarLabel(gig) : ''}
           ${hosted && calendarConfig && needsCalendarSync(gig) ? '<p>Kalenderabgleich ausstehend</p>' : ''}
           <div class="actions">
             ${currentPage === 'booking' ? `<a class="mobile-finish" href="#booking?gig=${encodeURIComponent(gig.id)}">Gig öffnen</a>` : button('Bearbeiten', 'gig-edit', `aria-label="Gig bearbeiten: ${html(gig.title)}"`)}
@@ -999,7 +1081,7 @@ function renderGigBoard() {
         </article>`).join('')}
       </section>`;
     }).join('');
-  const calendarControls = hosted ? `<div class="actions gig-calendar-controls">
+  const calendarControls = sandboxMode ? '<p class="subtle gig-calendar-controls">Kalendereinträge werden in der Testumgebung nur in der App geplant.</p>' : hosted ? `<div class="actions gig-calendar-controls">
     ${calendarConfig ? calendarToken ? '<span>Google-Kalender verbunden</span>'
       : button('Google-Kalender verbinden', 'gig-calendar-connect', calendarConnecting ? 'disabled' : '')
       : '<span>Bandkalender noch nicht eingerichtet</span>'}
@@ -1010,6 +1092,12 @@ function renderGigBoard() {
     `<option value="${status}"${status === gigFilter ? ' selected' : ''}>${title}</option>`).join('')}
     </select></label>
     <div class="gig-board">${groups || `<p>${gigs.length ? 'Für diesen Status gibt es keine Gigs.' : 'Hier erscheinen deine Gigs, sobald du die erste Anfrage erfasst hast.'}</p>`}</div>`;
+}
+
+function sandboxCalendarLabel(gig) {
+  const target = calendarTarget(gig);
+  if (!target) return '<p>Testkalender · kein Termin</p>';
+  return `<p>Testkalender · ${target === 'inquiries' ? 'Anfragen' : 'Gigs + Proben'}</p>`;
 }
 
 function pollLink(gigId) {
@@ -1088,7 +1176,10 @@ function renderPoll(gigId) {
   const changedDate = poll.date !== gig.date;
   const open = gig.status === 'inquiry' && !poll.completedAt && !changedDate;
   const link = new URL(`#umfrage?gig=${encodeURIComponent(gigId)}`, location.href).href;
-  const share = `https://wa.me/?text=${encodeURIComponent(pollShareText({ title: gig.title, date: poll.date }, link))}`;
+  const invitation = pollShareText({ title: gig.title, date: poll.date }, link);
+  const share = sandboxMode
+    ? `<details class="sandbox-share-preview"><summary>WhatsApp-Vorschau</summary><p>${html(invitation)}</p></details>`
+    : `<a class="mobile-finish" href="https://wa.me/?text=${html(encodeURIComponent(invitation))}" target="_blank" rel="noopener noreferrer">In WhatsApp teilen</a>`;
   const rows = Object.entries(poll.participants).sort((a, b) => collator.compare(a[1], b[1])).map(([voter, name]) => {
     const vote = poll.votes[voter];
     const replacement = poll.replacements[voter];
@@ -1104,7 +1195,7 @@ function renderPoll(gigId) {
     <p class="${poll.completedAt && !changedDate ? 'poll-success' : ''}" role="status">${html(result)}</p>
     <div class="actions">
       ${open && canVote ? button(poll.votes[email] ? 'Stimme ändern' : 'Abstimmen', 'poll-vote', 'class="primary"') : ''}
-      ${open && organizer ? `<a class="mobile-finish" href="${html(share)}" target="_blank" rel="noopener noreferrer">In WhatsApp teilen</a>` : ''}
+      ${open && organizer ? share : ''}
       ${changedDate && organizer && gig.status === 'inquiry' ? button('Umfrage für neues Datum starten', 'poll-create', busy ? 'disabled' : '') : ''}
     </div><ul class="poll-participants">${rows}</ul>
     ${organizer && Object.values(poll.votes).includes('no') && !reasons ? button('Absagegründe anzeigen', 'poll-reasons') : ''}
@@ -1281,6 +1372,7 @@ function renderPlanningGig(gig) {
     <a class="mobile-back" href="#booking">‹ Gigplanung</a>
     <header class="mobile-title"><div><h1>${html(gig.title)}</h1><p>${html(gigStatuses[gig.status])}</p></div>
       <div class="actions">${button('Gig bearbeiten', 'gig-edit')}${hosted ? pollLink(gig.id) : ''}</div></header>
+    ${sandboxMode ? sandboxCalendarLabel(gig) : ''}
     ${hosted && calendarConfig && needsCalendarSync(gig) ? button('Kalender abgleichen', 'gig-calendar-sync', calendarSyncs.has(gig.id) || calendarConnecting ? 'disabled' : '') : ''}
     <section class="gig-detail-panel"><h2>Grunddaten</h2><dl class="gig-detail-grid">
       <div><dt>Datum</dt><dd>${html(date)}</dd></div><div><dt>Veranstaltungsort</dt><dd>${detailValue(gig.location)}</dd></div>
@@ -1333,9 +1425,15 @@ function openGigBackup() {
     <p>Gigs mit gleicher ID werden aus der Sicherung wiederhergestellt. Gigs außerhalb der Datei bleiben bestehen. Kalendertermine werden beim Import nicht geändert.</p>
     <p role="status" id="gig-backup-progress"></p>`, async values => {
     if (busy) return false;
-    let records;
-    try { records = readGigBackup(JSON.parse(await values.get('file').text())); }
+    let records, backup;
+    try { backup = JSON.parse(await values.get('file').text()); records = readGigBackup(backup); }
     catch { throw new Error('Diese Datei enthält keine gültige TO-Central-Gig-Sicherung.'); }
+    if (!sandboxMode && backup.environment === 'test') throw new Error('Sicherungen aus der Testumgebung können nur in der Testumgebung geöffnet werden.');
+    if (sandboxMode && backup.environment !== 'test') records = records.map((record, index) => ({
+      gig: sandboxGig(record.gig, index),
+      details: sandboxPlanning(record.details, index),
+      history: record.history.map(sandboxHistory),
+    }));
     if (!records.length) throw new Error('Die Sicherung enthält keine Gigs.');
     const existing = new Set(gigs.map(gig => gig.id));
     const replaced = records.filter(record => existing.has(record.gig.id)).length;
@@ -1379,7 +1477,9 @@ function openGigBackup() {
     try {
       const records = hosted ? await cloud.exportGigs() : gigs.map(gig => ({ gig, ...localPlanning(gig.id) }));
       if (user !== account) return;
-      download(JSON.stringify(createGigBackup(records), null, 2), 'application/json', 'to-central-gigs.json');
+      const backup = createGigBackup(records);
+      if (sandboxMode) backup.environment = 'test';
+      download(JSON.stringify(backup, null, 2), 'application/json', `to-central-${fieldScope}gigs.json`);
       progress.textContent = 'JSON-Sicherung erstellt.';
     } catch { progress.textContent = 'Die Sicherung konnte nicht erstellt werden. Bitte versuche es erneut.'; }
     finally { busy = false; control.disabled = false; }
@@ -1843,24 +1943,27 @@ function openImport() {
     '<label>Plan-Datei<input name="file" type="file" accept=".json,application/json" required></label>' +
     '<button type="button" id="backup">Plan als JSON sichern</button>', async values => {
       const current = plan;
-      let imported;
+      let imported, source;
       try {
-        imported = readPlan(JSON.parse(await values.get('file').text()));
+        source = JSON.parse(await values.get('file').text());
+        imported = readPlan(source);
       } catch {
         throw new Error('Diese Datei enthält keinen gültigen TO-Central-Plan.');
       }
+      if (!sandboxMode && source.environment === 'test') throw new Error('Sicherungen aus der Testumgebung können nur in der Testumgebung geöffnet werden.');
+      delete imported.environment;
       if (current !== plan) throw new Error('Der Plan wurde inzwischen geändert. Bitte versuche den Import erneut.');
       if (!await change(imported)) return false;
       message('Plan importiert.');
     }, 'Plan importieren');
-  element.querySelector('#backup').onclick = () => download(JSON.stringify(plan, null, 2), 'application/json', 'to-central-plan.json');
+  element.querySelector('#backup').onclick = () => download(JSON.stringify(sandboxMode ? { ...plan, environment: 'test' } : plan, null, 2), 'application/json', `to-central-${fieldScope}plan.json`);
 }
 
 let database;
 
 async function sheetTransaction(mode, operate) {
   database ??= new Promise((resolve, reject) => {
-    const request = indexedDB.open('to-central-leadsheets', 1);
+    const request = indexedDB.open(`to-central-${fieldScope}leadsheets`, 1);
     request.onupgradeneeded = () => request.result.createObjectStore('files');
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -1990,6 +2093,10 @@ async function openExport() {
 
 document.addEventListener('click', event => {
   const action = event.target.closest('[data-action]')?.dataset.action;
+  if (action === 'sandbox-refresh') {
+    openSandboxRefresh();
+    return;
+  }
   if (action === 'reload-app') {
     if (saving) message('Der Bandplan wird noch gespeichert. Bitte warte kurz.');
     else location.reload();
@@ -2251,7 +2358,7 @@ window.addEventListener('hashchange', () => {
   render();
   if (plannerMode() === 'mobile') window.scrollTo(0, 0);
   if (restoreCollectionFocus) app.querySelector('#collection')?.focus({ preventScroll: true });
-  if (memberAdmin && location.hash === '#mitglieder') void refreshMembers();
+  if (!sandboxMode && memberAdmin && location.hash === '#mitglieder') void refreshMembers();
 });
 narrowScreen.addEventListener('change', () => {
   if (!plannerModePreference) render();
