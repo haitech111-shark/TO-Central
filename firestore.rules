@@ -193,12 +193,12 @@ service cloud.firestore {
 
         function validStatusEvent() {
           let data = request.resource.data;
-          let previous = exists(gigPath()) ? get(gigPath()).data : null;
+          let previous = exists(gigPath()) ? get(gigPath()).data : {};
           let next = getAfter(gigPath()).data;
           return data.keys().hasOnly(['type', 'previousStatus', 'status', 'revision', 'text', 'author', 'authorName', 'createdAt'])
             && data.type in ['status', 'gig'] && data.status == next.status && data.revision == next.revision
             && data.get('text', '') is string && data.get('text', '').size() <= 6000
-            && (previous == null ? data.type == 'status' && data.previousStatus == '' && next.revision == 1
+            && (previous.size() == 0 ? data.type == 'status' && data.previousStatus == '' && next.revision == 1
               : data.previousStatus == previous.status && next.revision == previous.revision + 1
                 && (data.type == 'status' ? previous.status != next.status
                   : previous.status == next.status && data.get('text', '').size() > 0));
