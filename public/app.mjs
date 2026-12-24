@@ -6,6 +6,7 @@ import { needsCalendarSync, syncCalendarEvent } from './gig-calendar.mjs';
 import { googleCalendar } from './google-calendar.mjs';
 import { areaNames, defaultAccess, canAccessArea } from './access.mjs';
 import { createGigBackup, readGigBackup } from './gig-backup.mjs';
+import { pollDateLabel, pollShareText } from './gig-poll.mjs';
 
 const app = document.querySelector('#app');
 const dialog = document.querySelector('#dialog');
@@ -80,6 +81,7 @@ let planReady = !hosted;
 let currentPage;
 let planningGigId;
 let planningHistoryVersion;
+let pollView;
 let planningData;
 let planningError = false;
 let stopWatchingPlanning;
@@ -185,6 +187,7 @@ async function startHostedPlan() {
       stopWatching = undefined;
       stopWatchingGigs?.();
       stopPlanning();
+      stopPollView();
       stopWatchingGigs = undefined;
       stopCalendar();
       gigs = undefined;
@@ -432,11 +435,13 @@ function render() {
   }
   const [route, parameters] = location.hash.slice(1).split('?', 2);
   const mobileRoute = new URLSearchParams(parameters);
+  const pollId = route === 'umfrage' ? mobileRoute.get('gig') : null;
+  if (pollView && pollView.id !== pollId) stopPollView();
   const visiblePages = Object.fromEntries(Object.entries(pages).filter(([page]) =>
     areaAvailable(page)));
   if (memberAdmin) visiblePages.mitglieder = 'Mitglieder verwalten';
   const fallback = areaAvailable('planer') ? 'planer' : Object.keys(visiblePages)[0];
-  const page = mobile && (route === 'home' || !route) ? 'home'
+  const page = route === 'umfrage' ? 'umfrage' : mobile && (route === 'home' || !route) ? 'home'
     : Object.hasOwn(visiblePages, route) ? route : fallback;
   currentPage = page;
   if (page !== 'booking' || mobileRoute.get('gig') !== planningGigId) stopPlanning();
@@ -475,6 +480,7 @@ function render() {
     }
   }
   if (!page) { app.innerHTML = '<p>Für dieses Konto sind keine Bereiche freigegeben.</p>'; return; }
+  if (page === 'umfrage') { renderPoll(pollId); return; }
   if (page === 'mitglieder') {
     renderMembers();
     return;
@@ -772,6 +778,7 @@ function renderMembers() {
     <p class="subtle">Freigeschaltete Mitglieder melden sich mit ihrer Google-Adresse an und können den Bandplan bearbeiten.</p></div>
     <div class="actions">${button('Eigenen Alias bearbeiten', 'own-alias')}
     ${button('Bereichsrechte', 'access-matrix')}
+    ${button('Umfrage-Teilnehmende', 'poll-participants')}
     ${button('Mitglied freischalten', 'member-add', 'class="primary"')}</div></header>
     <section class="panel lead-library" aria-label="Mitgliederfreigaben">${rows || (memberList
       ? '<p>Noch keine Freigaben per E-Mail eingetragen.</p>'
@@ -965,11 +972,13 @@ function renderGigBoard() {
         ${cards.map(gig => `<article class="gig-card" data-gig-id="${html(gig.id)}">
           <h3>${html(gig.title)}</h3>
           <p>${dateLabel(gig.date)}${gig.location ? ` · ${html(gig.location)}` : ''}</p>
+          ${gig.pollAcceptedDate === gig.date ? '<p class="poll-success">✓ Umfrage erfolgreich</p>' : ''}
           ${gig.venueAddress ? `<p>${html(gig.venueAddress)}</p>` : ''}
           ${gig.notes ? `<p class="gig-notes">${html(gig.notes)}</p>` : ''}
           ${hosted && calendarConfig && needsCalendarSync(gig) ? '<p>Kalenderabgleich ausstehend</p>' : ''}
           <div class="actions">
             ${currentPage === 'booking' ? `<a class="mobile-finish" href="#booking?gig=${encodeURIComponent(gig.id)}">Gig öffnen</a>` : button('Bearbeiten', 'gig-edit', `aria-label="Gig bearbeiten: ${html(gig.title)}"`)}
+            ${hosted ? pollLink(gig.id) : ''}
             ${hosted && calendarConfig && needsCalendarSync(gig) ? button('Kalender abgleichen', 'gig-calendar-sync',
               calendarSyncs.has(gig.id) || calendarConnecting ? 'disabled' : '') : ''}
           </div>
@@ -987,6 +996,172 @@ function renderGigBoard() {
     `<option value="${status}"${status === gigFilter ? ' selected' : ''}>${title}</option>`).join('')}
     </select></label>
     <div class="gig-board">${groups || `<p>${gigs.length ? 'Für diesen Status gibt es keine Gigs.' : 'Hier erscheinen deine Gigs, sobald du die erste Anfrage erfasst hast.'}</p>`}</div>`;
+}
+
+function pollLink(gigId) {
+  return `<a class="mobile-finish" href="#umfrage?gig=${encodeURIComponent(gigId)}">Bandumfrage</a>`;
+}
+
+function stopPollView() {
+  pollView?.stop?.();
+  pollView = undefined;
+}
+
+async function editPollParticipants() {
+  const account = user;
+  try {
+    const [members, selected] = await Promise.all([cloud.listMembers(), cloud.readPollParticipants()]);
+    if (user !== account || !memberAdmin || currentPage !== 'mitglieder') return;
+    const eligible = members.filter(member => member.enabled).sort((a, b) => collator.compare(a.alias || a.email, b.alias || b.email));
+    const options = eligible.map(({ email, alias }) => `<label class="checkbox"><input type="checkbox" name="participant" value="${html(email)}"${Object.hasOwn(selected, email) ? ' checked' : ''}>
+      <span>${html(alias ? `${alias} · ${email}` : email)}</span></label>`).join('');
+    form('Umfrage-Teilnehmende', `<p>Die Auswahl gilt für neue Bandumfragen. Wähle die freigeschalteten Konten, die üblicherweise mitspielen.</p>
+      ${options || '<p>Es gibt noch keine freigeschalteten Google-Adressen.</p>'}`, async values => {
+      if (user !== account) return false;
+      const emails = new Set(values.getAll('participant'));
+      if (emails.size > 50) throw new Error('Bitte wähle höchstens 50 Teilnehmende.');
+      const participants = Object.fromEntries(eligible.filter(member => emails.has(member.email))
+        .map(({ email, alias }) => [email, alias || email.split('@')[0]]));
+      await cloud.savePollParticipants(participants);
+      message('Teilnehmende gespeichert.');
+    });
+    dialog.dataset.area = 'gigs';
+  } catch { message('Die Umfrage-Teilnehmenden konnten nicht geladen werden.'); }
+}
+
+function renderPoll(gigId) {
+  const back = areaAvailable('booking') ? '#booking' : areaAvailable('gigs') ? '#gigs' : '#home';
+  const opening = `<section class="gig-workspace"><a class="mobile-back" href="${back}">‹ Zurück</a><h1>Bandumfrage</h1>`;
+  if (!hosted || !gigId || !/^[\w-]{1,128}$/.test(gigId)) {
+    app.innerHTML = `${opening}<p>Bandumfragen sind über einen gültigen Link in der angemeldeten Web-App verfügbar.</p></section>`;
+    return;
+  }
+  if (pollView?.id !== gigId) {
+    stopPollView();
+    const view = { id: gigId };
+    pollView = view;
+    view.stop = cloud.watchGigPoll(gigId, (key, value) => {
+      if (pollView !== view) return;
+      if (key === 'poll' && view.poll?.revision !== value?.revision) view.reasons = undefined;
+      view[key] = value;
+      renderPoll(gigId);
+    }, () => {
+      if (pollView !== view) return;
+      view.failed = true;
+      renderPoll(gigId);
+    });
+  }
+  const { poll, gig, failed, busy, reasons } = pollView;
+  if (failed || gig === null) {
+    app.innerHTML = `${opening}<p>Die Umfrage ist nicht verfügbar oder für dieses Konto nicht freigegeben.</p></section>`;
+    return;
+  }
+  if (poll === undefined || gig === undefined) {
+    app.innerHTML = `${opening}<p role="status">Umfrage wird geladen.</p></section>`;
+    return;
+  }
+  const organizer = areaAvailable('booking');
+  const header = `${opening}<div><h2>${html(gig.title)}</h2><p class="subtle">${html(pollDateLabel(gig.date))}</p></div>`;
+  if (!poll) {
+    app.innerHTML = `${header}${organizer && gig.status === 'inquiry'
+      ? `<div class="actions">${button('Umfrage an Band erstellen', 'poll-create', busy ? 'disabled' : 'class="primary"')}</div>`
+      : '<p>Für diesen Gig liegt keine Bandumfrage vor.</p>'}</section>`;
+    return;
+  }
+  const email = user.emailVerified ? user.email?.toLowerCase() : undefined;
+  const canVote = email && Object.hasOwn(poll.participants, email);
+  const changedDate = poll.date !== gig.date;
+  const open = gig.status === 'inquiry' && !poll.completedAt && !changedDate;
+  const link = new URL(`#umfrage?gig=${encodeURIComponent(gigId)}`, location.href).href;
+  const share = `https://wa.me/?text=${encodeURIComponent(pollShareText({ title: gig.title, date: poll.date }, link))}`;
+  const rows = Object.entries(poll.participants).sort((a, b) => collator.compare(a[1], b[1])).map(([voter, name]) => {
+    const vote = poll.votes[voter];
+    const replacement = poll.replacements[voter];
+    const status = vote === 'yes' ? 'Zugesagt' : replacement ? `Vertretung: ${replacement}` : vote === 'no' ? 'Abgesagt' : 'Offen';
+    return `<li data-voter="${html(voter)}"><div><strong>${html(name)}</strong><p>${html(status)}</p>
+      ${organizer && vote === 'no' && reasons?.[voter] ? `<p class="subtle">${html(reasons[voter])}</p>` : ''}</div>
+      ${open && organizer && vote !== 'yes' ? button(replacement ? 'Vertretung ändern' : 'Vertretung eintragen', 'poll-replacement', `aria-label="Vertretung für ${html(name)}"`) : ''}</li>`;
+  }).join('');
+  const result = changedDate ? `Termin geändert. Diese Umfrage galt für ${pollDateLabel(poll.date)}.`
+    : poll.completedAt ? '✓ Umfrage erfolgreich' : !open ? 'Die Umfrage ist geschlossen.'
+      : `${Object.keys(poll.participants).length - poll.pending.length} von ${Object.keys(poll.participants).length} Plätzen besetzt`;
+  app.innerHTML = `${header}<section class="gig-detail-panel" aria-label="Abstimmung">
+    <p class="${poll.completedAt && !changedDate ? 'poll-success' : ''}" role="status">${html(result)}</p>
+    <div class="actions">
+      ${open && canVote ? button(poll.votes[email] ? 'Stimme ändern' : 'Abstimmen', 'poll-vote', 'class="primary"') : ''}
+      ${open && organizer ? `<a class="mobile-finish" href="${html(share)}" target="_blank" rel="noopener noreferrer">In WhatsApp teilen</a>` : ''}
+      ${changedDate && organizer && gig.status === 'inquiry' ? button('Umfrage für neues Datum starten', 'poll-create', busy ? 'disabled' : '') : ''}
+    </div><ul class="poll-participants">${rows}</ul>
+    ${organizer && Object.values(poll.votes).includes('no') && !reasons ? button('Absagegründe anzeigen', 'poll-reasons') : ''}
+    </section></section>`;
+}
+
+async function startGigPoll() {
+  const view = pollView;
+  if (!view || view.busy || !areaAvailable('booking')) return;
+  if (view.poll && !window.confirm('Umfrage für das neue Datum starten? Die bisherigen Stimmen und Vertretungen werden zurückgesetzt.')) return;
+  view.busy = true;
+  renderPoll(view.id);
+  try {
+    const result = await cloud.createGigPoll(view.id);
+    if (result === 'no-participants') message('Wähle zuerst unter Mitglieder verwalten die Umfrage-Teilnehmenden aus.');
+    else if (result === 'closed') message('Der Gig befindet sich nicht mehr im Status Anfrage.');
+  } catch { message('Die Bandumfrage konnte nicht erstellt werden.'); }
+  finally {
+    view.busy = false;
+    if (pollView === view) renderPoll(view.id);
+  }
+}
+
+async function submitGigPoll(view, email, action, value, reason) {
+  if (pollView !== view) return false;
+  try {
+    const result = await cloud.updateGigPoll(view.id, email, action, value, reason);
+    if (result === 'calendar-busy') throw new Error('Der Kalenderabgleich läuft. Bitte versuche es danach erneut.');
+    if (result !== true) throw new Error('Die Umfrage ist inzwischen geschlossen oder der Termin wurde geändert.');
+    view.reasons = undefined;
+    message(action === 'vote' ? 'Stimme gespeichert.' : 'Vertretung gespeichert.');
+  } catch (error) {
+    throw new Error(error.code ? 'Die Änderung konnte nicht gespeichert werden. Prüfe, ob die Umfrage noch offen ist.' : error.message);
+  }
+}
+
+async function editPollVote() {
+  const view = pollView;
+  const email = user.email?.toLowerCase();
+  if (!view?.poll || !email || !Object.hasOwn(view.poll.participants, email)) return;
+  const current = view.poll.votes[email];
+  let reason = '';
+  try { if (current === 'no') reason = await cloud.readPollReason(view.id, email); }
+  catch { message('Der bisherige Absagegrund konnte nicht geladen werden.'); return; }
+  if (pollView !== view) return;
+  const element = form('Verfügbarkeit abstimmen', `<fieldset><legend>Kannst du beim Gig mitspielen?</legend>
+    <label class="checkbox"><input type="radio" name="vote" value="yes" required${current === 'yes' ? ' checked' : ''}> Ja, ich kann</label>
+    <label class="checkbox"><input type="radio" name="vote" value="no" required${current === 'no' ? ' checked' : ''}> Nein, ich kann nicht</label></fieldset>
+    <label id="poll-reason"${current === 'no' ? '' : ' hidden'}>Kurze Begründung (optional)<textarea name="reason" maxlength="400" rows="3">${html(reason)}</textarea>
+    <small>Der Grund ist für dich und die Gigplanung sichtbar.</small></label>`, values =>
+    submitGigPoll(view, email, 'vote', values.get('vote'), values.get('reason')?.trim() ?? ''));
+  element.addEventListener('change', () => { element.querySelector('#poll-reason').hidden = element.elements.vote.value !== 'no'; });
+  dialog.dataset.area = 'gigs';
+}
+
+function editPollReplacement(email) {
+  const view = pollView;
+  if (!view?.poll || !areaAvailable('booking') || !Object.hasOwn(view.poll.participants, email)) return;
+  form('Vertretung eintragen', `<p>${html(view.poll.participants[email])}</p>
+    <label>Name der Vertretung<input name="name" maxlength="120" value="${html(view.poll.replacements[email] ?? '')}"></label>
+    <p class="subtle">Lass den Namen leer, um die Vertretung zu entfernen.</p>`,
+  values => submitGigPoll(view, email, 'replacement', values.get('name')));
+  dialog.dataset.area = 'gigs';
+}
+
+async function showPollReasons() {
+  const view = pollView;
+  if (!view || !areaAvailable('booking')) return;
+  try {
+    view.reasons = await cloud.readPollReasons(view.id);
+    if (pollView === view) renderPoll(view.id);
+  } catch { message('Die Absagegründe konnten nicht geladen werden.'); }
 }
 
 function stopPlanning() {
@@ -1041,7 +1216,7 @@ function renderPlanningGig(gig) {
   app.innerHTML = `<section class="gig-workspace" data-gig-id="${html(gig.id)}">
     <a class="mobile-back" href="#booking">‹ Gigplanung</a>
     <header class="mobile-title"><div><h1>${html(gig.title)}</h1><p>${html(gigStatuses[gig.status])}</p></div>
-      ${button('Gig bearbeiten', 'gig-edit')}</header>
+      <div class="actions">${button('Gig bearbeiten', 'gig-edit')}${hosted ? pollLink(gig.id) : ''}</div></header>
     ${hosted && calendarConfig && needsCalendarSync(gig) ? button('Kalender abgleichen', 'gig-calendar-sync', calendarSyncs.has(gig.id) || calendarConnecting ? 'disabled' : '') : ''}
     <section class="gig-detail-panel"><h2>Grunddaten</h2><dl class="gig-detail-grid">
       <div><dt>Datum</dt><dd>${html(date)}</dd></div><div><dt>Veranstaltungsort</dt><dd>${detailValue(gig.location)}</dd></div>
@@ -1781,6 +1956,11 @@ app.addEventListener('click', event => {
     }
     case 'gig-new': editGig(); break;
     case 'gig-backup': openGigBackup(); break;
+    case 'poll-participants': void editPollParticipants(); break;
+    case 'poll-create': void startGigPoll(); break;
+    case 'poll-vote': void editPollVote(); break;
+    case 'poll-replacement': editPollReplacement(control.closest('[data-voter]')?.dataset.voter); break;
+    case 'poll-reasons': void showPollReasons(); break;
     case 'gig-edit': {
       const gig = gigs?.find(item => item.id === control.closest('[data-gig-id]')?.dataset.gigId);
       if (gig) editGig(gig);

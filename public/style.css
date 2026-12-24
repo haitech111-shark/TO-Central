@@ -355,6 +355,12 @@ body[data-planner-mode="mobile"] { display: block; }
 .gig-filter { display: grid; gap: .25rem; max-width: 17rem; margin-bottom: 1rem; font-weight: 650; }
 .gig-filter select { width: 100%; }
 .gig-calendar-controls { margin-bottom: 1rem; }
+.poll-success { color: #145a3e; font-weight: 750; }
+.poll-participants { display: grid; gap: .45rem; margin: 0; padding: 0; list-style: none; }
+.poll-participants li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .55rem; padding: .6rem .5rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.poll-participants li > div { min-width: 0; flex: 1 1 11rem; }
+.poll-participants p { white-space: pre-wrap; }
+#poll-reason[hidden] { display: none; }
 .gig-workspace { display: grid; gap: .85rem; max-width: 64rem; margin-inline: auto; }
 .gig-workspace .mobile-title { margin-bottom: 0; }
 .gig-detail-panel { display: grid; gap: .75rem; min-width: 0; padding: 1rem; background: #fff; border: 1px solid var(--line); border-radius: .85rem; }

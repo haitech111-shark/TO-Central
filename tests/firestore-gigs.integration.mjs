@@ -20,6 +20,8 @@ function fields(values) {
   return Object.fromEntries(Object.entries(values).map(([key, value]) => {
     const field = typeof value === 'string' ? { stringValue: value }
       : typeof value === 'boolean' ? { booleanValue: value }
+      : value === null ? { nullValue: null }
+      : Array.isArray(value) ? { arrayValue: { values: value.map(item => fields({ item }).item) } }
       : typeof value === 'object' ? { mapValue: { fields: fields(value) } }
       : { integerValue: String(value) };
     return [key, field];
@@ -164,4 +166,61 @@ await request('POST', ':commit', organization, { writes: [
   { update: { name: missingPlanning, fields: fields(privateDetails) } },
 ] }, 200);
 await request('GET', `gigPlanning/missing/restores/${missingVersion}/history`, organization, undefined, 200);
-console.log('Gig, calendar and private planning rules verified.');
+
+const bobAddress = 'bob@example.test';
+const claraAddress = 'clara@example.test';
+const voterAddress = 'member@example.test';
+const bob = memberToken('test-bob', bobAddress);
+const otherMember = memberToken('test-other', 'other@example.test');
+for (const address of [bobAddress, claraAddress, 'other@example.test']) {
+  await request('PATCH', `memberEmails/${address}`, admin, { enabled: true }, 200);
+}
+const participants = { [claraAddress]: 'Clara', [voterAddress]: 'Alice', [bobAddress]: 'Bob' };
+await request('PATCH', 'gigSettings/pollParticipants', member, { participants }, 403);
+await request('PATCH', 'gigSettings/pollParticipants', admin, { participants }, 200);
+const pollGig = { ...gig, date: '2027-06-21' };
+await request('PATCH', 'gigs/poll-gig', member, pollGig, 200);
+const prefix = `projects/${project}/databases/(default)/documents`;
+const pollDocument = `${prefix}/gigPolls/poll-gig`;
+const poll = { title: gig.title, date: pollGig.date, participants, votes: {}, replacements: {}, pending: Object.keys(participants),
+  last: '', action: '', revision: 1, completedAt: null };
+const openPoll = { writes: [{ update: { name: pollDocument, fields: fields(poll) },
+  updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }] },
+{ update: { name: `${prefix}/gigPlanning/poll-gig/history/poll-open-1`, fields: fields({ type: 'details', text: 'Bandumfrage erstellt',
+  author: 'test-organization', authorName: 'Orga' }) }, updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }] }] };
+await request('POST', ':commit', member, openPoll, 403);
+await request('POST', ':commit', organization, openPoll, 200);
+await request('GET', 'gigPolls/poll-gig', member, undefined, 200);
+await request('GET', 'gigPolls/poll-gig', otherMember, undefined, 403);
+
+function pollChange(update) {
+  return { update: { name: pollDocument, fields: fields(update) }, updateMask: { fieldPaths: Object.keys(update) } };
+}
+function reasonWrite(email, text) {
+  return { update: { name: `${pollDocument}/reasons/${email}`, fields: fields({ text }) } };
+}
+const yes = { votes: { [voterAddress]: 'yes' }, last: voterAddress, action: 'vote', pending: [bobAddress, claraAddress], revision: 2 };
+await request('POST', ':commit', bob, { writes: [pollChange(yes)] }, 403);
+await request('POST', ':commit', member, { writes: [pollChange({ ...yes, pending: [] })] }, 403);
+await request('POST', ':commit', member, { writes: [pollChange(yes), reasonWrite(voterAddress, '')] }, 200);
+const no = { votes: { ...yes.votes, [bobAddress]: 'no' }, last: bobAddress, action: 'vote', revision: 3 };
+await request('POST', ':commit', bob, { writes: [pollChange(no), reasonWrite(bobAddress, 'Privater Grund')] }, 200);
+await request('GET', `gigPolls/poll-gig/reasons/${bobAddress}`, bob, undefined, 200);
+await request('GET', `gigPolls/poll-gig/reasons/${bobAddress}`, member, undefined, 403);
+await request('GET', `gigPolls/poll-gig/reasons/${bobAddress}`, organization, undefined, 200);
+
+const replacement = { replacements: { [bobAddress]: 'Marie' }, pending: [claraAddress], last: bobAddress, action: 'replacement', revision: 4 };
+await request('POST', ':commit', bob, { writes: [pollChange(replacement)] }, 403);
+await request('POST', ':commit', organization, { writes: [pollChange(replacement)] }, 200);
+const finishPoll = { ...pollChange({ ...replacement, replacements: { ...replacement.replacements, [claraAddress]: 'Peter' },
+  pending: [], last: claraAddress, revision: 5 }), updateTransforms: [{fieldPath: 'completedAt', setToServerValue: 'REQUEST_TIME'}] };
+await request('POST', ':commit', organization, { writes: [finishPoll] }, 403);
+const acceptGig = { update: { name: `${prefix}/gigs/poll-gig`, fields: fields({ status: 'accepted', revision: 2, pollAcceptedDate: pollGig.date }) },
+  updateMask: { fieldPaths: ['status', 'revision', 'pollAcceptedDate'] } };
+const history = { update: { name: `${prefix}/gigPlanning/poll-gig/history/status-2`, fields: fields({ type: 'status', previousStatus: 'inquiry',
+  status: 'accepted', revision: 2, text: 'Umfrage erfolgreich', author: 'test-organization', authorName: 'Orga' }) },
+updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }] };
+await request('POST', ':commit', organization, { writes: [finishPoll, acceptGig, history] }, 200);
+await request('GET', 'gigPlanning/poll-gig/history/status-2', organization, undefined, 200);
+await request('POST', ':commit', member, { writes: [pollChange({ ...yes, revision: 6 })] }, 403);
+console.log('Gig, calendar, private planning, backup and band polling rules verified.');

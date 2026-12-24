@@ -10,6 +10,7 @@ import { readPlan } from './planner.mjs';
 import { needsCalendarSync } from './gig-calendar.mjs';
 import { calendarEventsScope } from './google-calendar.mjs';
 import { statusHistory } from './gigs.mjs';
+import { changePoll, createPoll } from './gig-poll.mjs';
 
 export async function connectPlan() {
   const response = await fetch('/__/firebase/init.json');
@@ -27,6 +28,7 @@ export async function connectPlan() {
   const presence = collection(database, 'plannerPresence');
   const calendarConfigReference = doc(database, 'gigSettings', 'calendars');
   const accessReference = doc(database, 'appSettings', 'areaAccess');
+  const pollSettings = doc(database, 'gigSettings', 'pollParticipants');
   const leaseMs = 90000;
   const fresh = record => record?.updatedAt?.toMillis() > Date.now() - leaseMs;
   const historyEntry = data => ({ ...data, author: auth.currentUser.uid,
@@ -58,6 +60,61 @@ export async function connectPlan() {
     observeUser: callback => onAuthStateChanged(auth, callback),
     readAccessMatrix: async () => (await getDocFromServer(accessReference)).data(),
     saveAccessMatrix: matrix => setDoc(accessReference, matrix),
+    async readPollParticipants() { return (await getDocFromServer(pollSettings)).data()?.participants ?? {}; },
+    savePollParticipants: participants => setDoc(pollSettings, { participants }),
+    watchGigPoll(id, receive, onError) {
+      const handles = [];
+      const listen = (reference, callback) => handles.push(onSnapshot(reference, { includeMetadataChanges: true }, snapshot => {
+        if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) callback(snapshot);
+      }, onError));
+      const reference = doc(database, 'gigPolls', id);
+      listen(reference, snapshot => receive('poll', snapshot.data() ?? null));
+      listen(doc(database, 'gigs', id), snapshot => receive('gig', snapshot.data() ?? null));
+      return () => handles.forEach(cancel => cancel());
+    },
+    readPollReason: async (id, email) => (await getDocFromServer(doc(database, 'gigPolls', id, 'reasons', email))).data()?.text ?? '',
+    async readPollReasons(id) {
+      const records = await getDocsFromServer(collection(database, 'gigPolls', id, 'reasons'));
+      return Object.fromEntries(records.docs.map(record => [record.id, record.data().text]));
+    },
+    createGigPoll: id => runTransaction(database, async transaction => {
+      const reference = doc(database, 'gigPolls', id);
+      const [gigSnapshot, existing, config] = await Promise.all([
+        transaction.get(doc(database, 'gigs', id)), transaction.get(reference), transaction.get(pollSettings),
+      ]);
+      const gig = gigSnapshot.data();
+      const participants = config.data()?.participants ?? {};
+      if (gig?.status !== 'inquiry') return 'closed';
+      if (existing.exists() && existing.data().date === gig.date) return 'exists';
+      if (!Object.keys(participants).length) return 'no-participants';
+      const revision = (existing.data()?.revision ?? 0) + 1;
+      transaction.set(reference, { ...createPoll(gig, participants), revision, createdAt: serverTimestamp() });
+      transaction.set(doc(historyRef(id, gig.historyVersion), `poll-open-${revision}`), historyEntry({
+        type: 'details', text: existing.exists() ? 'Bandumfrage für das neue Datum gestartet' : 'Bandumfrage erstellt',
+      }));
+      return true;
+    }),
+    updateGigPoll: (id, email, action, value, reason = '') => runTransaction(database, async transaction => {
+      const reference = doc(database, 'gigPolls', id);
+      const gigReference = doc(database, 'gigs', id);
+      const [pollSnapshot, gigSnapshot] = await Promise.all([transaction.get(reference), transaction.get(gigReference)]);
+      const gig = gigSnapshot.data();
+      const current = pollSnapshot.data();
+      const updated = changePoll(current, email, action, value);
+      if (!updated || gig?.status !== 'inquiry' || gig.date !== current.date) return 'closed';
+      const complete = !updated.pending.length;
+      if (complete && fresh(gig.calendarSync)) return 'calendar-busy';
+      transaction.update(reference, { ...updated, completedAt: complete ? serverTimestamp() : null });
+      if (action === 'vote') transaction.set(doc(reference, 'reasons', email), { text: value === 'no' ? reason : '' });
+      if (complete) {
+        const accepted = { status: 'accepted', revision: gig.revision + 1 };
+        transaction.update(gigReference, { ...accepted, pollAcceptedDate: gig.date });
+        transaction.set(doc(historyRef(id, gig.historyVersion), `status-${accepted.revision}`), historyEntry({
+          type: 'status', previousStatus: 'inquiry', ...accepted, text: 'Umfrage erfolgreich',
+        }));
+      }
+      return true;
+    }),
     watchCalendarConfig: (callback, error) => onSnapshot(calendarConfigReference, { includeMetadataChanges: true }, snapshot => {
       if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) callback(snapshot.data());
     }, error),

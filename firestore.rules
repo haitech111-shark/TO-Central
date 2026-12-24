@@ -118,6 +118,96 @@ service cloud.firestore {
         && request.resource.data.inquiries != request.resource.data.confirmed;
     }
 
+    match /gigSettings/pollParticipants {
+      allow get: if areaAllowed('booking');
+      allow create, update: if membershipAdmin() && request.resource.data.keys().hasOnly(['participants'])
+        && request.resource.data.participants is map && request.resource.data.participants.size() <= 50;
+    }
+
+    match /gigPolls/{id} {
+      function gigPath() {
+        return /databases/$(database)/documents/gigs/$(id);
+      }
+
+      function email() {
+        return request.auth.token.email.lower();
+      }
+
+      function isVoter(poll) {
+        return googleUser() && verifiedEmail() && email() in poll.participants;
+      }
+
+      function validPoll(revision) {
+        let next = request.resource.data;
+        let gig = get(gigPath()).data;
+        let settings = get(/databases/$(database)/documents/gigSettings/pollParticipants).data;
+        return next.keys().hasOnly(['title', 'date', 'participants', 'votes', 'replacements', 'pending', 'last', 'action', 'revision', 'createdAt', 'completedAt'])
+          && gig.status == 'inquiry' && next.title == gig.title && next.date == gig.date
+          && next.participants == settings.participants && next.participants.size() > 0
+          && next.pending is list && next.pending.size() == next.participants.size()
+          && next.pending.toSet() == next.participants.keys().toSet() && next.votes == {} && next.replacements == {}
+          && next.last == '' && next.action == '' && next.revision == revision
+          && next.createdAt == request.time && next.completedAt == null;
+      }
+
+      function validVote(next, voter) {
+        return next.action == 'vote' && isVoter(resource.data) && email() == voter
+          && next.votes.diff(resource.data.votes).affectedKeys().hasOnly([voter])
+          && next.votes[voter] in ['yes', 'no'] && next.replacements == resource.data.replacements;
+      }
+
+      function validReplacement(next, voter) {
+        let replacement = next.replacements.get(voter, '');
+        return next.action == 'replacement' && next.votes == resource.data.votes
+          && next.replacements.diff(resource.data.replacements).affectedKeys().hasOnly([voter])
+          && replacement is string && replacement.size() <= 120
+          && (replacement == '' || next.votes.get(voter, '') != 'yes') && areaAllowed('booking');
+      }
+
+      function validProgress(next, voter) {
+        let remaining = resource.data.pending.toSet();
+        let covered = next.votes.get(voter, '') == 'yes' || next.replacements.get(voter, '') != '';
+        let expected = covered ? remaining.difference([voter].toSet()) : remaining.union([voter].toSet());
+        return next.pending is list && next.pending.size() == expected.size() && next.pending.toSet() == expected
+          && (expected.size() == 0 ? next.completedAt == request.time && getAfter(gigPath()).data.status == 'accepted'
+            : next.completedAt == null);
+      }
+
+      function validUpdate() {
+        let next = request.resource.data;
+        let voter = next.last;
+        let gig = get(gigPath()).data;
+        return next.diff(resource.data).affectedKeys().hasOnly(['votes', 'replacements', 'pending', 'last', 'action', 'revision', 'completedAt'])
+          && voter in resource.data.participants && resource.data.completedAt == null
+          && next.revision == resource.data.revision + 1 && gig.status == 'inquiry' && gig.date == resource.data.date
+          && (validVote(next, voter) || validReplacement(next, voter)) && validProgress(next, voter);
+      }
+
+      allow get: if areaAllowed('booking') || (gigAccess() && isVoter(resource.data));
+      allow create: if areaAllowed('booking') && validPoll(1);
+      allow update: if validUpdate() && gigAccess();
+      allow update: if resource.data.date != request.resource.data.date && areaAllowed('booking') && validPoll(resource.data.revision + 1);
+
+      match /reasons/{voter} {
+        function ownReason() {
+          return googleUser() && verifiedEmail() && email() == voter && gigAccess();
+        }
+
+        function validReason() {
+          let path = /databases/$(database)/documents/gigPolls/$(id);
+          let next = getAfter(path).data;
+          let data = request.resource.data;
+          return data.keys().hasOnly(['text']) && data.text is string && data.text.size() <= 400
+            && next.action == 'vote' && next.last == voter && next.revision == get(path).data.revision + 1
+            && (next.votes[voter] == 'no' || data.text == '');
+        }
+
+        allow get: if areaAllowed('booking') || ownReason();
+        allow list: if areaAllowed('booking');
+        allow create, update: if ownReason() && validReason();
+      }
+    }
+
     match /gigs/{id} {
       function gigFields() {
         return ['title', 'date', 'location', 'venueAddress', 'notes', 'status', 'revision'];
@@ -163,6 +253,13 @@ service cloud.firestore {
         return request.resource.data.diff(resource.data).affectedKeys();
       }
 
+      function acceptingPoll() {
+        let pollPath = /databases/$(database)/documents/gigPolls/$(id);
+        let completed = getAfter(pollPath).data;
+        return completed.completedAt == request.time && get(pollPath).data.completedAt == null
+          && completed.pending.size() == 0 && completed.date == resource.data.date;
+      }
+
       allow get, list: if gigAccess();
       allow create: if request.resource.data.keys().hasOnly(gigFields()) && request.resource.data.revision == 1
         && request.resource.data.status == 'inquiry' && validGig() && gigAccess();
@@ -172,6 +269,10 @@ service cloud.firestore {
         && !locked() && validGig() && gigAccess();
       allow update: if changedFields().hasAny(['historyVersion']) && changedFields().hasOnly(gigFields().concat(['historyVersion']))
         && request.resource.data.revision == resource.data.revision + 1 && !locked() && validGig() && restoring();
+      allow update: if changedFields().hasOnly(['status', 'revision', 'pollAcceptedDate'])
+        && resource.data.status == 'inquiry' && request.resource.data.status == 'accepted'
+        && request.resource.data.pollAcceptedDate == resource.data.date && request.resource.data.revision == resource.data.revision + 1
+        && !locked() && acceptingPoll() && gigAccess();
       allow update: if changedFields().hasOnly(['calendarSync', 'calendarSyncedRevision'])
         && (('calendarSync' in request.resource.data && startSync()) || finishSync()) && gigAccess();
     }
