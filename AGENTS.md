@@ -30,6 +30,8 @@ This repository maintains reusable Codex instructions and templates.
 
 ## Testing and Verification
 
+- Maintain both Desktop and Mobile modes with every change. Make new user-facing workflows and changes to existing workflows available in both modes unless the user explicitly limits the scope. Fit the interaction to each mode and preserve usability when switching between modes.
+- Verify affected workflows in both modes before handing off changes. Check narrow touch layouts and desktop layouts, and report any relevant device checks that could not be run.
 - Test business rules with fast, deterministic unit tests that run without a GUI or network. Assert observable behavior and cover relevant invalid input and boundary cases.
 - Add focused regression coverage for reproducible bugs. Use integration tests for persistence, authorization, and external-service boundaries when those behaviors change.
 - For access-control changes, verify both allowed and denied access. Include direct data or file requests where applicable. Use local emulators or isolated test environments with synthetic data.
