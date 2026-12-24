@@ -28,10 +28,16 @@ This repository maintains reusable Codex instructions and templates.
 - Prefer the simplest design that meets current requirements. Introduce abstractions where they protect a boundary or serve a concrete use case.
 - Preserve compatibility with existing clients and stored data. When changing a persisted format or public interface, document how existing data and callers will be handled.
 
+## Production, Sandbox, and Backups
+
+- Implement every new feature and workflow change for both Production and the Sandbox, with Desktop and Mobile support in each environment. Keep Sandbox data and external side effects isolated from Production.
+- When a feature adds or changes persisted application data, update Production backup export and restore in the same change. Preserve compatibility with existing backups and verify that the new data survives a backup and restore.
+- Update Production-to-Sandbox copying for new or changed data in the same change. Include the data needed to exercise the feature and replace confidential values with realistic examples, including any copies in history or audit records.
+
 ## Testing and Verification
 
 - Maintain both Desktop and Mobile modes with every change. Make new user-facing workflows and changes to existing workflows available in both modes unless the user explicitly limits the scope. Fit the interaction to each mode and preserve usability when switching between modes.
-- Verify affected workflows in both modes before handing off changes. Check narrow touch layouts and desktop layouts, and report any relevant device checks that could not be run.
+- Verify affected workflows in all four combinations of environment and interface mode before handing off changes. Use isolated fixtures for checks that would modify Production data. Check narrow touch layouts and desktop layouts, and report any combinations or device checks that could not be run.
 - Test business rules with fast, deterministic unit tests that run without a GUI or network. Assert observable behavior and cover relevant invalid input and boundary cases.
 - Add focused regression coverage for reproducible bugs. Use integration tests for persistence, authorization, and external-service boundaries when those behaviors change.
 - For access-control changes, verify both allowed and denied access. Include direct data or file requests where applicable. Use local emulators or isolated test environments with synthetic data.
