@@ -1187,7 +1187,7 @@ function renderPoll(gigId) {
   const open = gig.status === 'inquiry' && !poll.completedAt && !changedDate;
   const link = new URL(`#umfrage?gig=${encodeURIComponent(gigId)}`, location.href).href;
   const invitation = pollShareText({ title: gig.title, date: poll.date }, link);
-  const reminder = open && organizer ? pollReminderText(poll, link) : '';
+  const reminder = open && organizer ? pollReminderText({ ...poll, title: gig.title }, link) : '';
   function sharePoll(text, label, previewLabel) {
     return sandboxMode
       ? `<details class="sandbox-share-preview"><summary>${html(previewLabel)}</summary><p>${html(text)}</p></details>`

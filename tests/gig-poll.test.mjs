@@ -34,11 +34,13 @@ test('the WhatsApp invitation includes the gig, date and direct link', () => {
 });
 test('the reminder names only participants without a vote or substitute', () => {
   const poll = {
+    title: 'Weihnacht 2027', date: '2026-12-24',
     participants: { zoe: 'Zoë', ann: 'Anne', bob: 'Bob', clara: 'Clara', dan: 'Daniel' },
     votes: { bob: 'yes', clara: 'no' },
     replacements: { dan: 'Erik' },
   };
   const link = 'https://to-zentrale.web.app/#umfrage?gig=summer';
-  assert.equal(pollReminderText(poll, link), `Anne, Zoë, bitte noch abstimmen!\n${link}`);
+  assert.equal(pollReminderText(poll, link), `Anne, Zoë, bitte noch abstimmen!\nWeihnacht 2027 am 24.12.2026\n${link}`);
+  assert.match(pollReminderText({ ...poll, date: '' }, link), /Weihnacht 2027 \(Datum offen\)/);
   assert.equal(pollReminderText({ ...poll, votes: { ...poll.votes, zoe: 'yes', ann: 'no' } }, link), '');
 });

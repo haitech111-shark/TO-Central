@@ -28,10 +28,14 @@ export function pollReminderText(poll, link) {
     .filter(([email]) => !poll.votes[email] && !poll.replacements[email])
     .map(([, alias]) => alias)
     .sort((a, b) => a.localeCompare(b, 'de'));
-  return names.length ? `${names.join(', ')}, bitte noch abstimmen!\n${link}` : '';
+  if (!names.length) return '';
+  return `${names.join(', ')}, bitte noch abstimmen!\n${poll.title}${pollEventDate(poll.date)}\n${link}`;
+}
+
+function pollEventDate(date) {
+  return date ? ` am ${pollDateLabel(date)}` : ' (Datum offen)';
 }
 
 export function pollShareText(poll, link) {
-  const date = poll.date ? ` am ${pollDateLabel(poll.date)}` : ' (Datum offen)';
-  return `Es gibt eine neue Umfrage für „${poll.title}“${date}. Hier abstimmen: ${link}`;
+  return `Es gibt eine neue Umfrage für „${poll.title}“${pollEventDate(poll.date)}. Hier abstimmen: ${link}`;
 }
