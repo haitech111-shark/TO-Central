@@ -23,6 +23,14 @@ export function pollDateLabel(date) {
   return date ? date.split('-').reverse().join('.') : 'Datum offen';
 }
 
+export function pollReminderText(poll, link) {
+  const names = Object.entries(poll.participants)
+    .filter(([email]) => !poll.votes[email] && !poll.replacements[email])
+    .map(([, alias]) => alias)
+    .sort((a, b) => a.localeCompare(b, 'de'));
+  return names.length ? `${names.join(', ')}, bitte noch abstimmen!\n${link}` : '';
+}
+
 export function pollShareText(poll, link) {
   const date = poll.date ? ` am ${pollDateLabel(poll.date)}` : ' (Datum offen)';
   return `Es gibt eine neue Umfrage für „${poll.title}“${date}. Hier abstimmen: ${link}`;

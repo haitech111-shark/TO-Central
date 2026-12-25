@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { changePoll, createPoll, pollShareText } from '../public/gig-poll.mjs';
+import { changePoll, createPoll, pollReminderText, pollShareText } from '../public/gig-poll.mjs';
 
 const gig = { title: 'Stadtfest Gütersloh', date: '2027-06-21' };
 const participants = { 'alice@example.test': 'Alice', 'bob@example.test': 'Bob', 'clara@example.test': 'Clara' };
@@ -31,4 +31,14 @@ test('the WhatsApp invitation includes the gig, date and direct link', () => {
   const link = 'https://to-zentrale.web.app/#umfrage?gig=test';
   assert.equal(pollShareText(gig, link), `Es gibt eine neue Umfrage für „Stadtfest Gütersloh“ am 21.06.2027. Hier abstimmen: ${link}`);
   assert.match(pollShareText({ ...gig, date: '' }, link), /Datum offen/);
+});
+test('the reminder names only participants without a vote or substitute', () => {
+  const poll = {
+    participants: { zoe: 'Zoë', ann: 'Anne', bob: 'Bob', clara: 'Clara', dan: 'Daniel' },
+    votes: { bob: 'yes', clara: 'no' },
+    replacements: { dan: 'Erik' },
+  };
+  const link = 'https://to-zentrale.web.app/#umfrage?gig=summer';
+  assert.equal(pollReminderText(poll, link), `Anne, Zoë, bitte noch abstimmen!\n${link}`);
+  assert.equal(pollReminderText({ ...poll, votes: { ...poll.votes, zoe: 'yes', ann: 'no' } }, link), '');
 });

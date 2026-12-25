@@ -7,7 +7,7 @@ import { googleCalendar } from './google-calendar.mjs';
 import { areaNames, defaultAccess, canAccessArea } from './access.mjs';
 import { createGigBackup, readGigBackup } from './gig-backup.mjs';
 import { createBackupsView } from './backups-view.mjs';
-import { pollDateLabel, pollShareText } from './gig-poll.mjs';
+import { pollDateLabel, pollReminderText, pollShareText } from './gig-poll.mjs';
 import { sandboxGig, sandboxHistory, sandboxPlanning } from './sandbox.mjs';
 
 const app = document.querySelector('#app');
@@ -1187,9 +1187,12 @@ function renderPoll(gigId) {
   const open = gig.status === 'inquiry' && !poll.completedAt && !changedDate;
   const link = new URL(`#umfrage?gig=${encodeURIComponent(gigId)}`, location.href).href;
   const invitation = pollShareText({ title: gig.title, date: poll.date }, link);
-  const share = sandboxMode
-    ? `<details class="sandbox-share-preview"><summary>WhatsApp-Vorschau</summary><p>${html(invitation)}</p></details>`
-    : `<a class="mobile-finish" href="https://wa.me/?text=${html(encodeURIComponent(invitation))}" target="_blank" rel="noopener noreferrer">In WhatsApp teilen</a>`;
+  const reminder = open && organizer ? pollReminderText(poll, link) : '';
+  function sharePoll(text, label, previewLabel) {
+    return sandboxMode
+      ? `<details class="sandbox-share-preview"><summary>${html(previewLabel)}</summary><p>${html(text)}</p></details>`
+      : `<a class="mobile-finish" href="https://wa.me/?text=${html(encodeURIComponent(text))}" target="_blank" rel="noopener noreferrer">${html(label)}</a>`;
+  }
   const rows = Object.entries(poll.participants).sort((a, b) => collator.compare(a[1], b[1])).map(([voter, name]) => {
     const vote = poll.votes[voter];
     const replacement = poll.replacements[voter];
@@ -1205,7 +1208,8 @@ function renderPoll(gigId) {
     <p class="${poll.completedAt && !changedDate ? 'poll-success' : ''}" role="status">${html(result)}</p>
     <div class="actions">
       ${open && canVote ? button(poll.votes[email] ? 'Stimme ändern' : 'Abstimmen', 'poll-vote', 'class="primary"') : ''}
-      ${open && organizer ? share : ''}
+      ${open && organizer ? sharePoll(invitation, 'In WhatsApp teilen', 'WhatsApp-Vorschau') : ''}
+      ${reminder ? sharePoll(reminder, 'Erinnerung per WhatsApp teilen', 'Erinnerungsvorschau') : ''}
       ${changedDate && organizer && gig.status === 'inquiry' ? button('Umfrage für neues Datum starten', 'poll-create', busy ? 'disabled' : '') : ''}
     </div><ul class="poll-participants">${rows}</ul>
     ${organizer && Object.values(poll.votes).includes('no') && !reasons ? button('Absagegründe anzeigen', 'poll-reasons') : ''}
