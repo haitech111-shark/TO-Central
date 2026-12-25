@@ -1,4 +1,4 @@
-import { markingId, markings, overviewColumns } from './planner.mjs';
+import { markingId, markings, overviewColumns, setDurationLabel } from './planner.mjs';
 
 export async function makeOverviewPdf(pdfLib, plan, collectionTitle) {
   const { PDFDocument, StandardFonts, rgb } = pdfLib;
@@ -75,6 +75,7 @@ export async function makeOverviewPdf(pdfLib, plan, collectionTitle) {
 
   const blocks = plan.sets.map(set => {
     const heading = wrap(set.title, bold, 10);
+    const duration = wrap(setDurationLabel(set, songs), bold, 8);
     const rows = set.entries.map((entry, index) => {
       const song = songs.get(entry.songId);
       const lines = wrap(`${index + 1}. ${song.title}`, font, 9);
@@ -82,8 +83,8 @@ export async function makeOverviewPdf(pdfLib, plan, collectionTitle) {
       return { lines, comment, color: colors.get(markingId(song)), height: lines.length * 12 + comment.length * 10 };
     });
     return {
-      set, heading, rows,
-      blockHeight: heading.length * 13 + rows.reduce((sum, row) => sum + row.height, 0),
+      set, heading, rows, duration,
+      blockHeight: heading.length * 13 + rows.reduce((sum, row) => sum + row.height, 0) + duration.length * 11,
     };
   });
   const columns = overviewColumns(blocks);
@@ -93,19 +94,21 @@ export async function makeOverviewPdf(pdfLib, plan, collectionTitle) {
 
   nextColumn();
   for (const block of blocks) {
-    const { set, heading, rows, blockHeight } = block;
+    const { set, heading, rows, duration, blockHeight } = block;
+    const durationHeight = duration.length * 11;
     if (fits && starts.has(block)) nextColumn();
     if ((blockHeight <= height - top - margin && y - blockHeight < margin)
-      || y - heading.length * 13 - (rows[0]?.height ?? 0) < margin) nextColumn();
+      || y - heading.length * 13 - (rows[0]?.height ?? 0) - (rows.length <= 1 ? durationHeight : 0) < margin) nextColumn();
     draw(heading, bold, 10, green);
-    for (const row of rows) {
-      if (y - row.height < margin) {
+    for (const [index, row] of rows.entries()) {
+      if (y - row.height - (index === rows.length - 1 ? durationHeight : 0) < margin) {
         nextColumn();
         draw(wrap(set.title + ' (Fortsetzung)', bold, 10), bold, 10, green);
       }
       draw(row.lines, font, 9, row.color);
       draw(row.comment, font, 7, green, 9);
     }
+    draw(duration, bold, 8, green);
     y -= 13;
   }
   return document.save();

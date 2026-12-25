@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { demo } from '../public/demo.mjs';
-import { addSet, collectionSets, exportRows, markingId, markings, overviewColumns, placeSong, readPlan, removeSet, saveCollection, setOverviewPosition } from '../public/planner.mjs';
+import { addSet, collectionSets, exportRows, markingId, markings, overviewColumns, placeSong, readPlan, removeSet, saveCollection, setDurationLabel, setOverviewPosition } from '../public/planner.mjs';
+import { makeOverviewPdf } from '../public/overview-pdf.mjs';
 
 test('marking labels are configurable while legacy songs retain their colors', () => {
   const plan = structuredClone(demo);
@@ -13,6 +14,38 @@ test('marking labels are configurable while legacy songs retain their colors', (
   assert.equal(markings(plan).find(marking => marking.id === 'red').label, 'Lead Vocal');
   assert.equal(markings(plan).length, 8);
   assert.throws(() => readPlan({ ...plan, markingLabels: { unknown: 'Test' } }), /Invalid marking labels/);
+});
+
+test('optional GEMA pairs survive plan serialization and the set total counts repeated and legacy entries', () => {
+  const plan = structuredClone(demo);
+  const [medley, legacy] = plan.songs;
+  medley.durationMinutes = 5.25;
+  medley.gemaEntries = [{ title: 'First track', artist: 'First artist' }, { title: 'Second track', artist: 'Second artist' }];
+  const stored = readPlan(JSON.parse(JSON.stringify(plan)));
+  assert.deepEqual(stored.songs[0].gemaEntries, medley.gemaEntries);
+  assert.equal(stored.songs[0].title, medley.title);
+  const set = { entries: [medley.id, legacy.id, medley.id].map(songId => ({ songId })) };
+  assert.equal(setDurationLabel(set, new Map(plan.songs.map(song => [song.id, song]))), 'Dauer: 14,5 Min.');
+  assert.throws(() => readPlan({ ...plan, songs: [{ ...medley, durationMinutes: -1 }, ...plan.songs.slice(1)] }), /Invalid song/);
+});
+
+test('the overview PDF places the duration below the display name and omits GEMA metadata', async () => {
+  const song = { id: 'song', title: '90er Medley', vocal: 'singer', durationMinutes: 5.5,
+    gemaEntries: [{ title: 'Individual track', artist: 'The Artist' }] };
+  const printed = [];
+  const font = {
+    getCharacterSet: () => Array.from({ length: 256 }, (_, index) => index),
+    widthOfTextAtSize: text => text.length * 5,
+  };
+  const pdfLib = {
+    PDFDocument: { create: async () => ({
+      embedFont: async () => font,
+      addPage: () => ({ drawRectangle() {}, drawText: text => printed.push(text) }),
+      save: () => new Uint8Array(),
+    }) }, StandardFonts: {}, rgb() {},
+  };
+  await makeOverviewPdf(pdfLib, { songs: [song], sets: [{ title: 'Block A', entries: [{ songId: song.id }] }] });
+  assert.deepEqual(printed.slice(-3), ['Block A', '1. 90er Medley', 'Dauer: 5,5 Min.']);
 });
 
 test('deleting a set removes all collection references and preserves repertoire songs', () => {

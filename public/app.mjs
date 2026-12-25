@@ -1,5 +1,5 @@
 import { demo } from './demo.mjs';
-import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overviewColumns, collectionSets, saveCollection, addSet, removeSet, markingId, markings } from './planner.mjs';
+import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overviewColumns, collectionSets, saveCollection, addSet, removeSet, markingId, markings, defaultSongDuration, validSongDuration, setDurationLabel } from './planner.mjs';
 import { makeOverviewPdf } from './overview-pdf.mjs';
 import { changeGigChecklist, gigChecklist, gigPollAccepted, gigStatuses, prepareGig, preparePlanning, planningFields, statusHistory, nextGigAction } from './gigs.mjs';
 import { calendarTarget, needsCalendarSync, removeGigCalendarEvents, syncCalendarEvent } from './gig-calendar.mjs';
@@ -631,6 +631,7 @@ function render() {
   const renderSet = set => {
     const setId = html(set.id);
     const collapsed = collapsedSets.has(set.id);
+    const duration = `<p class="set-duration">${html(setDurationLabel(set, songs))}</p>`;
     const heading = `<div class="set-heading"${preview ? '' : ' data-drop'}>
       <h3${preview ? '' : ' draggable="true" data-set-handle'}>${preview ? '' : '<span aria-hidden="true">⋮⋮ </span>'}${html(set.title)}</h3>
       <span class="actions set-controls">
@@ -642,7 +643,7 @@ function render() {
       </span></div>`;
     if (preview) {
       return `<section class="set" data-set="${setId}">${heading}<ol>${set.entries.map(entry =>
-        `<li>${songName(songs.get(entry.songId))}</li>`).join('')}</ol></section>`;
+        `<li>${songName(songs.get(entry.songId))}</li>`).join('')}</ol>${duration}</section>`;
     }
     const rows = set.entries.map((entry, index) => {
       const song = songs.get(entry.songId);
@@ -652,7 +653,7 @@ function render() {
     }).join('');
     return `<section class="set" data-set="${setId}">${heading}${collapsed
       ? `<p class="drop-end" data-drop>${set.entries.length} Songs</p>`
-      : `${rows}<div class="drop-end" data-drop>Ans Ende ziehen</div>`}</section>`;
+      : `${rows}<div class="drop-end" data-drop>Ans Ende ziehen</div>`}${duration}</section>`;
   };
   const setCards = preview
     ? overviewColumns(visibleSets).map(column => `<div class="overview-column">${column.map(renderSet).join('')}</div>`).join('')
@@ -767,6 +768,7 @@ function mobileCollectionPicker(collections) {
 function renderMobilePlanner(route, collections) {
   const view = route.get('view');
   const sets = activeSets();
+  const songs = new Map(plan.songs.map(song => [song.id, song]));
   const set = sets.find(item => item.id === route.get('set'));
   const selectingSongs = view === 'add' && set;
   const searching = selectingSongs || view === 'repertoire';
@@ -794,7 +796,6 @@ function renderMobilePlanner(route, collections) {
       </div>`}
       <div class="mobile-list" id="mobile-song-results"${selectingSongs ? ` data-set="${html(set.id)}"` : ''}></div>`;
   } else if (view === 'set' && set) {
-    const songs = new Map(plan.songs.map(song => [song.id, song]));
     content = `${back(mobileRouteFor(), 'Sets')}<div data-set="${html(set.id)}">
       <header class="mobile-title"><div><h1>${html(set.title)}</h1><p class="subtle">${mobileSongCount(set.entries.length)}</p></div>
         <div class="mobile-toolbar">
@@ -818,9 +819,8 @@ function renderMobilePlanner(route, collections) {
           </div>`;
         }).join('') || '<p class="mobile-empty">In diesem Set sind noch keine Songs.</p>'}
         <div class="drop-end" data-drop>Ans Ende ziehen</div>
-      </div></div>`;
+      </div><p class="set-duration">${html(setDurationLabel(set, songs))}</p></div>`;
   } else if (view === 'preview') {
-    const songs = new Map(plan.songs.map(song => [song.id, song]));
     content = `${back(mobileRouteFor(), 'Sets')}
       <header class="mobile-title"><h1>Setübersicht</h1>${button('PDF exportieren', 'overview-pdf', 'class="primary"')}</header>
       ${mobileCollectionPicker(collections)}${legend()}
@@ -828,6 +828,7 @@ function renderMobilePlanner(route, collections) {
         <div class="set-heading"><h2>${html(item.title)}</h2>
         ${button(String(index + 1), 'position', `aria-label="Position in der Übersicht ändern: ${html(item.title)}"`)}</div>
         <ol>${item.entries.map(entry => `<li>${songName(songs.get(entry.songId))}</li>`).join('')}</ol>
+        <p class="set-duration">${html(setDurationLabel(item, songs))}</p>
       </section>`).join('') || '<p>Diese Sammlung enthält noch keine Sets.</p>'}</div>`;
   } else {
     const undoEnabled = previous && (!hosted || (!saving && undoRevision === revision));
@@ -845,7 +846,7 @@ function renderMobilePlanner(route, collections) {
       </div></header>
       ${mobileCollectionPicker(collections)}
       <div class="mobile-list">${setsOnBoard().map(item => `<a class="mobile-row mobile-set-link" href="${html(mobileRouteFor('set', item.id))}">
-        <span><strong>${html(item.title)}</strong><small>${mobileSongCount(item.entries.length)}</small></span><span aria-hidden="true">›</span>
+        <span><strong>${html(item.title)}</strong><small>${mobileSongCount(item.entries.length)} · ${html(setDurationLabel(item, songs))}</small></span><span aria-hidden="true">›</span>
       </a>`).join('') || '<p class="mobile-empty">Diese Sammlung enthält noch keine Sets.</p>'}</div>
       <a class="mobile-finish mobile-preview-link" href="${overviewHref}">Setübersicht öffnen</a>`;
   }
@@ -1880,12 +1881,23 @@ function form(title, fields, onSubmit, submitLabel = 'Speichern') {
 function editSong(song) {
   const sets = activeSets();
   const showAssignment = song && plannerMode() === 'desktop';
+  const gemaRow = ({ title = '', artist = '' } = {}) => `<div class="gema-row">
+    <label>Titel<input name="gemaTitle" maxlength="200" value="${html(title)}"></label>
+    <label>Interpret<input name="gemaArtist" maxlength="200" value="${html(artist)}"></label>
+    <button type="button" data-gema-remove aria-label="Titel und Interpret entfernen">Entfernen</button>
+  </div>`;
   const element = form(song ? 'Song bearbeiten' : 'Neuer Song', `
     <fieldset><legend>Song bearbeiten</legend>
-    <label>Titel<input name="title" required maxlength="200" value="${html(song?.title ?? '')}"></label>
+    <label>Anzeigename für Setlisten<input name="title" required maxlength="200" value="${html(song?.title ?? '')}"></label>
+    <label>Dauer in Minuten<input name="durationMinutes" type="number" min="0.01" step="0.01" required
+      value="${song?.durationMinutes ?? defaultSongDuration}"></label>
     <label>Kommentar (optional)<textarea name="comment" rows="3" maxlength="300">${html(song?.comment ?? '')}</textarea></label>
     <label>Markierung<select name="marking">${markings(plan).map(item =>
       `<option value="${item.id}" ${item.id === markingId(song) ? 'selected' : ''}>${html(item.label)} (${item.name})</option>`).join('')}</select></label>
+    <fieldset class="gema-fields"><legend>GEMA-Informationen (optional)</legend>
+      <div data-gema-rows>${song?.gemaEntries?.length ? song.gemaEntries.map(gemaRow).join('') : gemaRow()}</div>
+      <button type="button" data-gema-add>Titel und Interpret hinzufügen</button>
+    </fieldset>
     </fieldset>
     ${showAssignment ? `<fieldset id="song-assignment"><legend>Set zuordnen</legend>
       ${sets.length ? `<label>Set<select name="target">${sets.map(set =>
@@ -1900,15 +1912,34 @@ function editSong(song) {
       return false;
     }
     const title = values.get('title').trim();
-    if (!title) throw new Error('Bitte gib einen Titel ein.');
+    if (!title) throw new Error('Bitte gib einen Anzeigenamen für die Setlisten ein.');
+    const durationMinutes = Number(values.get('durationMinutes'));
+    if (!validSongDuration(durationMinutes)) throw new Error('Bitte gib eine positive Dauer mit höchstens zwei Nachkommastellen ein.');
+    const artists = values.getAll('gemaArtist');
+    const gemaEntries = values.getAll('gemaTitle').map((name, index) => ({ title: name.trim(), artist: artists[index].trim() }))
+      .filter(entry => entry.title || entry.artist);
     const comment = values.get('comment').trim();
-    const updated = { id: song?.id ?? id(), title, marking: values.get('marking'), ...(comment ? { comment } : {}) };
+    const updated = { id: song?.id ?? id(), title, durationMinutes, marking: values.get('marking'),
+      ...(comment ? { comment } : {}), ...(gemaEntries.length ? { gemaEntries } : {}) };
     if (!await change({ ...plan, songs: song ? plan.songs.map(item => item.id === song.id ? updated : item) : [...plan.songs, updated] })) return false;
     if (song) {
       element.querySelector('[role=alert]').textContent = 'Song gespeichert.';
       return false;
     }
   });
+  const gemaFields = element.querySelector('.gema-fields');
+  const gemaRows = gemaFields.querySelector('[data-gema-rows]');
+  const addGema = gemaFields.querySelector('[data-gema-add]');
+  addGema.onclick = () => {
+    gemaRows.insertAdjacentHTML('beforeend', gemaRow());
+    gemaRows.lastElementChild.querySelector('input').focus();
+  };
+  gemaRows.onclick = event => {
+    const remove = event.target.closest('[data-gema-remove]');
+    if (!remove) return;
+    remove.closest('.gema-row').remove();
+    addGema.focus();
+  };
   if (showAssignment) {
     const assignment = element.querySelector('#song-assignment');
     const save = element.querySelector('.actions [type=submit]');

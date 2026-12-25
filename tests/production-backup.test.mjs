@@ -4,6 +4,10 @@ import { createProductionBackup, readProductionBackup } from '../public/producti
 
 test('production backups round-trip private gig history and open and completed polls', () => {
   const documents = new Map([
+    ['plans/band', { revision: 1, plan: JSON.stringify({ version: 1, id: 'band', sets: [],
+      songs: [{ id: 'medley', title: '90er Medley', marking: 'red', durationMinutes: 6.5,
+        gemaEntries: [{ title: 'First track', artist: 'First artist' }, { title: 'Second track', artist: 'Second artist' }] }],
+    }) }],
     ['rehearsalPolls/probe', { title: 'Probe', dates: ['2027-01-30'], votes: { alice: ['2027-01-30'] } }],
     ['gigs/summer', { title: 'Summer festival' }],
     ['gigPlanning/summer', { price: '1200 EUR' }],

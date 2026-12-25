@@ -90,6 +90,19 @@ export function overviewColumns(sets) {
   });
 }
 
+export const defaultSongDuration = 4;
+
+export function validSongDuration(value) {
+  return Number.isFinite(value) && value > 0 && value <= Number.MAX_SAFE_INTEGER / 100
+    && Math.round(value * 100) / 100 === value;
+}
+
+export function setDurationLabel(set, songs) {
+  const hundredths = set.entries.reduce((sum, entry) =>
+    sum + Math.round((songs.get(entry.songId)?.durationMinutes ?? defaultSongDuration) * 100), 0);
+  return `Dauer: ${(hundredths / 100).toLocaleString('de-DE', { maximumFractionDigits: 2 })} Min.`;
+}
+
 export function readPlan(value) {
   const isTitle = value => typeof value === 'string' && value.trim().length > 0;
   if (value?.version !== 1 || !isTitle(value.id) || !Array.isArray(value.songs) || !Array.isArray(value.sets)) {
@@ -99,6 +112,10 @@ export function readPlan(value) {
   for (const song of value.songs) {
     if (!isTitle(song?.id) || ids.has(song.id) || !isTitle(song.title)
       || (song.comment !== undefined && (typeof song.comment !== 'string' || song.comment.length > 300))
+      || (song.durationMinutes !== undefined && !validSongDuration(song.durationMinutes))
+      || (song.gemaEntries !== undefined && (!Array.isArray(song.gemaEntries) || song.gemaEntries.some(entry =>
+        !entry || typeof entry.title !== 'string' || typeof entry.artist !== 'string'
+        || entry.title.length > 200 || entry.artist.length > 200 || !(entry.title.trim() || entry.artist.trim()))))
       || (song.marking === undefined ? !legacyMarkings.has(song.vocal)
         : !markingPalette.some(marking => marking.id === song.marking))) {
       throw new Error('Invalid song.');
