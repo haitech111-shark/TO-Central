@@ -349,13 +349,21 @@ service cloud.firestore {
 
       function validDetails() {
         let data = request.resource.data;
-        return data.keys().hasOnly(['customer', 'customerAddress', 'billingAddress', 'price', 'nextAction', 'revision', 'completedTasks'])
+        return data.keys().hasOnly(['customer', 'customerAddress', 'billingAddress', 'price', 'nextAction', 'revision', 'completedTasks',
+          'technologyNet', 'priceTaxRate', 'technologyTaxRate', 'systemInPlace'])
           && data.customer is string && data.customer.size() <= 400
           && data.customerAddress is string && data.customerAddress.size() <= 400
           && data.billingAddress is string && data.billingAddress.size() <= 400
           && data.price is string && data.price.size() <= 400
+          && data.get('technologyNet', '') is string && data.get('technologyNet', '').size() <= 400
+          && validTaxRate(data.get('priceTaxRate', 7)) && validTaxRate(data.get('technologyTaxRate', 19))
+          && data.get('systemInPlace', false) is bool
           && data.nextAction is string && data.nextAction.size() <= 400 && data.revision is int
           && validCompletedTasks(data.get('completedTasks', []));
+      }
+
+      function validTaxRate(rate) {
+        return (rate is int || rate is float) && rate >= 0 && rate <= 100;
       }
 
       function validCompletedTasks(tasks) {
@@ -810,13 +818,21 @@ service cloud.firestore {
 
         function validDetails() {
           let data = request.resource.data;
-          return data.keys().hasOnly(['customer', 'customerAddress', 'billingAddress', 'price', 'nextAction', 'revision', 'completedTasks'])
+          return data.keys().hasOnly(['customer', 'customerAddress', 'billingAddress', 'price', 'nextAction', 'revision', 'completedTasks',
+            'technologyNet', 'priceTaxRate', 'technologyTaxRate', 'systemInPlace'])
             && data.customer is string && data.customer.size() <= 400
             && data.customerAddress is string && data.customerAddress.size() <= 400
             && data.billingAddress is string && data.billingAddress.size() <= 400
             && data.price is string && data.price.size() <= 400
+            && data.get('technologyNet', '') is string && data.get('technologyNet', '').size() <= 400
+            && validTaxRate(data.get('priceTaxRate', 7)) && validTaxRate(data.get('technologyTaxRate', 19))
+            && data.get('systemInPlace', false) is bool
             && data.nextAction is string && data.nextAction.size() <= 400 && data.revision is int
             && validCompletedTasks(data.get('completedTasks', []));
+        }
+
+        function validTaxRate(rate) {
+          return (rate is int || rate is float) && rate >= 0 && rate <= 100;
         }
 
         function validCompletedTasks(tasks) {

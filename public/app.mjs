@@ -2,6 +2,7 @@ import { demo } from './demo.mjs';
 import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overviewColumns, collectionSets, saveCollection, addSet, removeSet, markingId, markings, defaultSongDuration, validSongDuration, setDurationLabel } from './planner.mjs';
 import { makeOverviewPdf } from './overview-pdf.mjs';
 import { changeGigChecklist, gigChecklist, gigPollAccepted, gigStatuses, prepareGig, preparePlanning, planningFields, statusHistory, nextGigAction } from './gigs.mjs';
+import { defaultGigTaxRates, gigAmounts } from './gig-finances.mjs';
 import { calendarTarget, needsCalendarSync, removeGigCalendarEvents, syncCalendarEvent } from './gig-calendar.mjs';
 import { googleCalendar } from './google-calendar.mjs';
 import { areaNames, defaultAccess, canAccessArea } from './access.mjs';
@@ -1418,6 +1419,13 @@ function renderPlanningGig(gig) {
   const history = [...(planningData?.history ?? [])].sort((a, b) => b.createdAt - a.createdAt);
   const historyTitle = { status: 'Statusänderung', gig: 'Gig-Daten geändert', note: 'Textnotiz', dictated: 'Sprachnotiz', details: 'Grunddaten geändert', task: 'Checkliste geändert' };
   const detailValue = value => html(value || '–');
+  const priceTaxRate = details.priceTaxRate ?? defaultGigTaxRates.priceTaxRate;
+  const technologyTaxRate = details.technologyTaxRate ?? defaultGigTaxRates.technologyTaxRate;
+  const amountPair = (value, rate, input) => {
+    const { net, gross } = gigAmounts(value, rate, input);
+    return `<span>${html(net)} netto</span><br><span>${html(gross)} brutto</span>
+      <br><small>${html(rate.toLocaleString('de-DE'))} % USt.</small>`;
+  };
   const focusedTask = document.activeElement?.dataset.gigTask;
   app.innerHTML = `<section class="gig-workspace" data-gig-id="${html(gig.id)}">
     <a class="mobile-back" href="#booking">‹ Gigplanung</a>
@@ -1428,8 +1436,11 @@ function renderPlanningGig(gig) {
     <section class="gig-detail-panel"><h2>Grunddaten</h2><dl class="gig-detail-grid">
       <div><dt>Datum</dt><dd>${html(date)}</dd></div><div><dt>Veranstaltungsort</dt><dd>${detailValue(gig.location)}</dd></div>
       <div><dt>Auftrittsadresse</dt><dd>${detailValue(gig.venueAddress)}</dd></div>
-      ${Object.entries(planningFields).filter(([field]) => field !== 'nextAction').map(([field, label]) =>
+      ${Object.entries(planningFields).filter(([field]) => !['price', 'nextAction'].includes(field)).map(([field, label]) =>
         `<div><dt>${label}</dt><dd>${detailValue(details[field])}</dd></div>`).join('')}
+      <div><dt>Verhandelter Preis</dt><dd>${amountPair(details.price, priceTaxRate, 'gross')}</dd></div>
+      <div><dt>Kosten Technik</dt><dd>${amountPair(details.technologyNet, technologyTaxRate, 'net')}</dd></div>
+      <div><dt>Anlage steht</dt><dd>${details.systemInPlace ? 'Ja' : 'Nein'}</dd></div>
     </dl>${planningData ? button('Planungsdaten bearbeiten', 'gig-planning-edit') : ''}</section>
     <section class="gig-detail-panel"><h2>Nächste Aktion</h2><p>${html(details.nextAction || nextGigAction[gig.status])}</p></section>
     ${planningData ? renderGigChecklist(gig, details) : ''}
@@ -1598,9 +1609,18 @@ function editGigPlanning(gig) {
   const account = user;
   const existing = planningData.details;
   const eventId = id();
-  form('Planungsdaten bearbeiten', Object.entries(planningFields).map(([field, label]) =>
-    `<label>${label}<textarea name="${field}" maxlength="400" rows="2">${html(existing[field] ?? '')}</textarea></label>`).join(''), async values => {
-    const { details, changes, error } = preparePlanning(Object.fromEntries(values), existing);
+  form('Planungsdaten bearbeiten', `${Object.entries(planningFields).filter(([field]) => field !== 'price')
+    .map(([field, label]) => `<label>${label}<textarea name="${field}" maxlength="400" rows="2">${html(existing[field] ?? '')}</textarea></label>`).join('')}
+    <label>Verhandelter Preis (brutto)<input name="price" inputmode="decimal" maxlength="400" value="${html(existing.price ?? '')}"></label>
+    <label>Umsatzsteuer auf den verhandelten Preis (%)<input name="priceTaxRate" inputmode="decimal" required
+      value="${html((existing.priceTaxRate ?? defaultGigTaxRates.priceTaxRate).toLocaleString('de-DE'))}"></label>
+    <label>Kosten Technik (netto)<input name="technologyNet" inputmode="decimal" maxlength="400" value="${html(existing.technologyNet ?? '')}"></label>
+    <label>Umsatzsteuer auf die Technikkosten (%)<input name="technologyTaxRate" inputmode="decimal" required
+      value="${html((existing.technologyTaxRate ?? defaultGigTaxRates.technologyTaxRate).toLocaleString('de-DE'))}"></label>
+    <label class="checkbox"><input type="checkbox" name="systemInPlace"${existing.systemInPlace ? ' checked' : ''}> Anlage steht</label>`, async values => {
+    const { details, changes, error } = preparePlanning({ ...Object.fromEntries(values), systemInPlace: values.has('systemInPlace') }, existing);
+    if (error === 'amount') throw new Error('Bitte gib einen gültigen Eurobetrag ein, zum Beispiel 1.250,50.');
+    if (error === 'tax-rate') throw new Error('Bitte gib einen Steuersatz von 0 bis 100 % mit höchstens zwei Nachkommastellen ein.');
     if (error) throw new Error('Bitte prüfe die Länge der Angaben.');
     if (!changes.length) return;
     if (user !== account) return false;

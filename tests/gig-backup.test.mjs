@@ -7,7 +7,8 @@ const gig = { id: 'existing-gig', title: 'Stadtfest', date: '2027-06-21', locati
 const note = { type: 'dictated', createdAt: 1760000000000, author: 'original-user', authorName: 'Band-Orga', text: 'Bitte zurückrufen.' };
 
 test('gig backup preserves private details and history but excludes live synchronization fields', () => {
-  const record = { gig, details: { price: '1.500 €', billingAddress: 'Rechnungsadresse', revision: 3 }, history: [note] };
+  const record = { gig, details: { price: '1.500 €', billingAddress: 'Rechnungsadresse', revision: 3,
+    technologyNet: '320,00', priceTaxRate: 7.5, technologyTaxRate: 19, systemInPlace: true }, history: [note] };
   const [restored] = readGigBackup(JSON.parse(JSON.stringify(createGigBackup([record]))));
   assert.equal(restored.gig.status, gig.status);
   assert.equal(restored.gig.id, gig.id);

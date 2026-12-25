@@ -1,4 +1,5 @@
 import { gigStatuses, manualGigTasks, planningFields, prepareGig } from './gigs.mjs';
+import { defaultGigTaxRates, euroCents, validGigTaxRate } from './gig-finances.mjs';
 
 const format = 'to-central-gigs';
 const eventTypes = new Set(['status', 'gig', 'note', 'dictated', 'details', 'task']);
@@ -42,6 +43,22 @@ export function readGigBackup(value) {
       if (!validText(fieldValue, 400)) throw new Error('Invalid planning details.');
       return [field, fieldValue];
     }));
+    const { technologyNet, systemInPlace } = record.details;
+    if (technologyNet !== undefined) {
+      if (!validText(technologyNet, 400) || (technologyNet && euroCents(technologyNet) === undefined)) {
+        throw new Error('Invalid technology cost.');
+      }
+      details.technologyNet = technologyNet;
+    }
+    if (systemInPlace !== undefined) {
+      if (typeof systemInPlace !== 'boolean') throw new Error('Invalid sound system status.');
+      details.systemInPlace = systemInPlace;
+    }
+    for (const field of Object.keys(defaultGigTaxRates)) {
+      if (record.details[field] === undefined) continue;
+      if (!validGigTaxRate(record.details[field])) throw new Error('Invalid tax rate.');
+      details[field] = record.details[field];
+    }
     if (record.details.completedTasks !== undefined) {
       const tasks = record.details.completedTasks;
       if (!Array.isArray(tasks) || new Set(tasks).size !== tasks.length || !tasks.every(task => manualGigTasks.includes(task))) {

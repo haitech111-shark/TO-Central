@@ -1,3 +1,5 @@
+import { defaultGigTaxRates, euroCents, validGigTaxRate } from './gig-finances.mjs';
+
 export const gigStatuses = Object.freeze({
   inquiry: 'Anfrage',
   declined: 'Abgelehnt',
@@ -50,6 +52,25 @@ export function preparePlanning(values, existing = {}) {
     details[field] = value;
     if (value !== (existing[field] ?? '')) changes.push(`${label}: ${existing[field] || '–'} → ${value || '–'}`);
   }
+  const technologyNet = (values.technologyNet ?? existing.technologyNet ?? '').trim();
+  if ((details.price && details.price !== (existing.price ?? '') && euroCents(details.price) === undefined)
+    || (technologyNet && euroCents(technologyNet) === undefined)) return { error: 'amount' };
+  if (technologyNet || existing.technologyNet !== undefined) details.technologyNet = technologyNet;
+  if (technologyNet !== (existing.technologyNet ?? '')) {
+    changes.push(`Kosten Technik (netto): ${existing.technologyNet || '–'} → ${technologyNet || '–'}`);
+  }
+  for (const [field, fallback] of Object.entries(defaultGigTaxRates)) {
+    const previous = existing[field] ?? fallback;
+    const raw = values[field] ?? previous;
+    const rate = typeof raw === 'string' ? (raw.trim() === '' ? NaN : Number(raw.replace(',', '.'))) : raw;
+    if (!validGigTaxRate(rate)) return { error: 'tax-rate' };
+    if (rate !== fallback || existing[field] !== undefined) details[field] = rate;
+    if (rate !== previous) changes.push(`Umsatzsteuer ${field === 'priceTaxRate' ? 'Gage' : 'Technik'}: ${previous} % → ${rate} %`);
+  }
+  const systemInPlace = values.systemInPlace ?? existing.systemInPlace ?? false;
+  if (typeof systemInPlace !== 'boolean') return { error: 'fields' };
+  if (systemInPlace || existing.systemInPlace !== undefined) details.systemInPlace = systemInPlace;
+  if (systemInPlace !== (existing.systemInPlace ?? false)) changes.push(`Anlage steht: ${systemInPlace ? 'Nein → Ja' : 'Ja → Nein'}`);
   return { details, changes };
 }
 

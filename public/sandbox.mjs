@@ -1,4 +1,7 @@
+import { euroCents } from './gig-finances.mjs';
+
 const prices = ['950 €', '1.250 €', '1.650 €', '2.100 €'];
+const technologyPrices = ['320 €', '450 €', '580 €', '650 €'];
 const gigNotes = ['Beispiel: Zufahrt zur Bühne ab 16 Uhr klären.', 'Beispiel: Aufbau und Soundcheck mit dem Veranstalter abstimmen.'];
 const historyText = Object.freeze({
   gig: 'Beispiel: Auftrittsort und Zeiten wurden abgestimmt.',
@@ -14,9 +17,14 @@ export function sandboxGig(record, index) {
 }
 
 export function sandboxPlanning(details, index) {
-  const sample = prices[index % prices.length];
+  const sampleAmount = (value, samples) => {
+    if (!value) return '';
+    const sample = samples[index % samples.length];
+    return euroCents(value) === euroCents(sample) ? samples[(index + 1) % samples.length] : sample;
+  };
   return { ...details,
-    price: details.price ? (details.price.replace(/\D/g, '') === sample.replace(/\D/g, '') ? prices[(index + 1) % prices.length] : sample) : '',
+    price: sampleAmount(details.price, prices),
+    ...(details.technologyNet !== undefined ? { technologyNet: sampleAmount(details.technologyNet, technologyPrices) } : {}),
     nextAction: details.nextAction ? 'Beispiel: Ablauf mit dem Veranstalter abstimmen' : '',
   };
 }

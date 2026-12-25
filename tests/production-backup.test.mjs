@@ -10,7 +10,7 @@ test('production backups round-trip private gig history and open and completed p
     }) }],
     ['rehearsalPolls/probe', { title: 'Probe', dates: ['2027-01-30'], votes: { alice: ['2027-01-30'] } }],
     ['gigs/summer', { title: 'Summer festival' }],
-    ['gigPlanning/summer', { price: '1200 EUR' }],
+    ['gigPlanning/summer', { price: '1200 EUR', technologyNet: '320,00', priceTaxRate: 7.5, technologyTaxRate: 19, systemInPlace: true }],
     ['gigPlanning/summer/history/one', { createdAt: 1700000000000, text: 'Private note' }],
     ['gigPolls/summer', { completedAt: null, createdAt: 1700000000000 }],
     ['gigPolls/summer/reasons/voter@example.test', { text: 'Unavailable' }],

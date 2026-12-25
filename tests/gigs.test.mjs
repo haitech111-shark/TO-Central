@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { changeGigChecklist, gigChecklist, prepareGig, preparePlanning, statusHistory } from '../public/gigs.mjs';
+import { euroCents, gigAmounts } from '../public/gig-finances.mjs';
 
 const fields = { title: ' Stadtfest ', date: '', location: ' Marktplatz ', notes: ' Rückruf ', status: 'completed' };
 
@@ -40,6 +41,20 @@ test('planning details retain current values and record private changes', () => 
   assert.equal(details.price, '1.500 €');
   assert.ok(changes.includes('Verhandelter Preis: 1.200 € → 1.500 €'));
   assert.equal(preparePlanning({ price: 'x'.repeat(401) }).error, 'fields');
+});
+
+test('gig finance amounts are converted in the correct direction with German currency input', () => {
+  const normalize = value => value.replace(/\s/g, ' ');
+  assert.equal(euroCents('1.234,56 EUR'), 123456);
+  assert.equal(normalize(gigAmounts('1.070 €', 7, 'gross').net), '1.000,00 €');
+  assert.equal(normalize(gigAmounts('250,50', 19, 'net').gross), '298,10 €');
+  assert.deepEqual(gigAmounts('nach Aufwand', 7, 'gross'), { net: '–', gross: 'nach Aufwand' });
+  const { details, changes } = preparePlanning({ price: '1.070', technologyNet: '250,50', technologyTaxRate: '16,5', systemInPlace: true });
+  assert.equal(details.technologyTaxRate, 16.5);
+  assert.equal(details.systemInPlace, true);
+  assert.ok(changes.some(change => change.startsWith('Anlage steht:')));
+  assert.equal(preparePlanning({ ...details, systemInPlace: false }, details).details.systemInPlace, false);
+  assert.equal(preparePlanning({ priceTaxRate: '-1' }).error, 'tax-rate');
 });
 
 test('status and public data edits produce history entries while unchanged data does not', () => {
