@@ -1452,7 +1452,8 @@ function renderPlanningGig(gig) {
       ${planningData ? `<div class="actions gig-history-actions">${button('Textnotiz', 'gig-note', 'class="primary"')}${button('Sprachnotiz', 'gig-dictation')}</div>
       ${history.map(entry => `<details class="gig-history-entry" data-history-id="${html(entry.id)}"${collapsedHistory.has(entry.id) ? '' : ' open'}>
         <summary><strong>${html(historyTitle[entry.type] ?? entry.type)}</strong><small>${html(new Date(entry.createdAt).toLocaleString('de-DE'))} · ${html(entry.authorName)}</small></summary>
-        <p>${html(entry.type === 'status' ? `${gigStatuses[entry.previousStatus] ?? 'Neu'} → ${gigStatuses[entry.status]}${entry.text ? '\n' + entry.text : ''}` : entry.text)}</p></details>`).join('') || '<p class="subtle">Es sind noch keine Historieneinträge vorhanden.</p>'}`
+        <p>${html(entry.type === 'status' ? `${gigStatuses[entry.previousStatus] ?? 'Neu'} → ${gigStatuses[entry.status]}${entry.text ? '\n' + entry.text : ''}` : entry.text)}</p>
+        ${['note', 'dictated'].includes(entry.type) ? button('Notiz bearbeiten', 'gig-note-edit') : ''}</details>`).join('') || '<p class="subtle">Es sind noch keine Historieneinträge vorhanden.</p>'}`
         : `<p role="status">${planningError ? 'Die Planungsdaten konnten nicht geladen werden.' : 'Planungsdaten werden geladen.'}</p>`}
     </section>
     <div class="actions">${button('Gig löschen', 'gig-delete', 'class="danger"')}</div>
@@ -1643,19 +1644,37 @@ function editGigPlanning(gig) {
   dialog.dataset.area = 'gigs';
 }
 
-function editGigNote(gig, dictated = false) {
+function editGigNote(gig, dictated = false, original) {
   const account = user;
   const eventId = id();
-  const element = form(dictated ? 'Sprachnotiz' : 'Textnotiz', `<label>Notiz<textarea name="text" maxlength="5000" rows="6" required></textarea></label>
+  const title = dictated ? 'Sprachnotiz' : 'Textnotiz';
+  const element = form(original ? `${title} bearbeiten` : title, `<label>Notiz<textarea name="text" maxlength="5000" rows="6" required>${html(original?.text ?? '')}</textarea></label>
     ${dictated ? '<button type="button" id="start-dictation">Diktat starten</button><p class="subtle" id="dictation-status">Du kannst auch die Diktierfunktion deiner Tastatur nutzen.</p>' : ''}`, async values => {
     const text = values.get('text').trim();
     if (!text || text.length > 5000) throw new Error('Bitte gib einen gültigen Notiztext ein.');
     if (user !== account) return false;
+    if (original?.text === text) return;
     const type = dictated ? 'dictated' : 'note';
-    if (hosted) await cloud.addGigNote(gig.id, eventId, type, text);
+    if (hosted) {
+      if (original) {
+        try {
+          if (!await cloud.editGigNote(gig.id, gig.historyVersion, original, text)) {
+            throw new Error('Die Notiz wurde inzwischen geändert. Öffne sie erneut.');
+          }
+        } catch (error) {
+          throw new Error(error.code ? 'Die Notiz konnte nicht gespeichert werden. Prüfe deinen Zugriff und versuche es erneut.' : error.message);
+        }
+      } else await cloud.addGigNote(gig.id, eventId, type, text);
+    }
     else {
       const data = localPlanning(gig.id);
-      localHistory(data, { type, text });
+      if (original) {
+        const note = data.history.find(entry => entry.id === original.id);
+        if (!note || note.text !== original.text || note.type !== original.type) {
+          throw new Error('Die Notiz wurde inzwischen geändert. Öffne sie erneut.');
+        }
+        note.text = text;
+      } else localHistory(data, { type, text });
       saveLocalPlanning(gig.id, data);
       planningData = data;
       refreshGigBoard();
@@ -2343,11 +2362,16 @@ app.addEventListener('click', event => {
     }
     case 'gig-planning-edit':
     case 'gig-note':
+    case 'gig-note-edit':
     case 'gig-dictation': {
       const gig = gigs?.find(item => item.id === control.closest('[data-gig-id]')?.dataset.gigId);
       if (!gig || currentPage !== 'booking') break;
       if (control.dataset.action === 'gig-planning-edit') editGigPlanning(gig);
-      else editGigNote(gig, control.dataset.action === 'gig-dictation');
+      else if (control.dataset.action === 'gig-note-edit') {
+        const entryId = control.closest('[data-history-id]')?.dataset.historyId;
+        const note = planningData?.history.find(entry => entry.id === entryId);
+        if (note && ['note', 'dictated'].includes(note.type)) editGigNote(gig, note.type === 'dictated', note);
+      } else editGigNote(gig, control.dataset.action === 'gig-dictation');
       break;
     }
     case 'gig-history-expand':

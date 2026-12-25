@@ -494,6 +494,16 @@ export async function connectPlan({ sandbox = false } = {}) {
       const gig = (await transaction.get(dataDoc('gigs', id))).data();
       transaction.set(doc(historyRef(id, gig.historyVersion), eventId), historyEntry({ type, text }));
     }),
+    editGigNote: (id, version, original, text) => runTransaction(database, async transaction => {
+      const gig = (await transaction.get(dataDoc('gigs', id))).data();
+      if (!gig || gig.historyVersion !== version) return false;
+      const reference = doc(historyRef(id, version), original.id);
+      const current = (await transaction.get(reference)).data();
+      if (!current || !['note', 'dictated'].includes(current.type)
+        || current.type !== original.type || current.text !== original.text) return false;
+      transaction.update(reference, { text });
+      return true;
+    }),
     beginCalendarSync: (id, token) => runTransaction(database, async transaction => {
       if (sandbox) return;
       const reference = dataDoc('gigs', id);

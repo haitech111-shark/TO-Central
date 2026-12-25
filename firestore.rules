@@ -406,6 +406,14 @@ service cloud.firestore {
             && data.type in ['note', 'dictated', 'details', 'task'] && data.text is string && data.text.size() > 0 && data.text.size() <= 5000;
       }
 
+      function editingNote(version) {
+        return resource.data.type in ['note', 'dictated']
+          && request.resource.data.text != resource.data.text
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text'])
+          && validNote() && exists(gigPath()) && currentHistoryVersion() == version
+          && !activeGigDeletion(deletionPath()) && areaAllowed('booking');
+      }
+
       function activeHistoryVersion() {
         return existsAfter(gigPath()) ? getAfter(gigPath()).data.get('historyVersion', '') : '';
       }
@@ -420,6 +428,7 @@ service cloud.firestore {
           && getAfter(gigPath()).data.get('historyVersion', '') == '' && validAuthor()
           && ((request.resource.data.type in ['status', 'gig'] && validStatusEvent() && gigAccess())
             || (validNote() && areaAllowed('booking')));
+        allow update: if editingNote('');
         allow delete: if ownsGigDeletion(deletionPath());
       }
 
@@ -443,6 +452,7 @@ service cloud.firestore {
           allow create: if !activeGigDeletion(deletionPath()) && activeHistoryVersion() == version && validAuthor()
             && ((request.resource.data.type in ['status', 'gig'] && validStatusEvent() && gigAccess())
               || (validNote() && areaAllowed('booking')));
+          allow update: if editingNote(version);
           allow delete: if ownsGigDeletion(deletionPath());
         }
       }
@@ -877,6 +887,14 @@ service cloud.firestore {
               && data.type in ['note', 'dictated', 'details', 'task'] && data.text is string && data.text.size() > 0 && data.text.size() <= 5000;
         }
 
+        function editingNote(version) {
+          return resource.data.type in ['note', 'dictated']
+            && request.resource.data.text != resource.data.text
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text'])
+            && validNote() && exists(gigPath()) && currentHistoryVersion() == version
+            && !activeGigDeletion(deletionPath()) && areaAllowed('booking');
+        }
+
         function activeHistoryVersion() {
           return existsAfter(gigPath()) ? getAfter(gigPath()).data.get('historyVersion', '') : '';
         }
@@ -891,6 +909,7 @@ service cloud.firestore {
             && getAfter(gigPath()).data.get('historyVersion', '') == '' && validAuthor()
             && ((request.resource.data.type in ['status', 'gig'] && validStatusEvent() && gigAccess())
               || (validNote() && areaAllowed('booking'))));
+          allow update: if sandboxActive() && (editingNote(''));
           allow delete: if sandboxActive() && (ownsGigDeletion(deletionPath()));
         }
 
@@ -914,6 +933,7 @@ service cloud.firestore {
             allow create: if sandboxActive() && (!activeGigDeletion(deletionPath()) && activeHistoryVersion() == version && validAuthor()
               && ((request.resource.data.type in ['status', 'gig'] && validStatusEvent() && gigAccess())
                 || (validNote() && areaAllowed('booking'))));
+            allow update: if sandboxActive() && (editingNote(version));
             allow delete: if sandboxActive() && (ownsGigDeletion(deletionPath()));
           }
         }

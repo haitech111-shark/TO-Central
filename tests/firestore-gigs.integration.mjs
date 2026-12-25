@@ -121,6 +121,12 @@ await request('POST', ':commit', organization, note, 200);
 await request('GET', 'gigPlanning/first/history', member, undefined, 403);
 await request('GET', 'gigPlanning/first/history/note-1', member, undefined, 403);
 await request('GET', 'gigPlanning/first/history/note-1', organization, undefined, 200);
+const editNote = (name, values) => ({ writes: [{ update: { name, fields: fields(values) },
+  updateMask: { fieldPaths: Object.keys(values) } }] });
+await request('POST', ':commit', member, editNote(`${historyRoot}/note-1`, { text: 'Changed' }), 403);
+await request('POST', ':commit', organization, editNote(`${historyRoot}/note-1`, { authorName: 'Changed' }), 403);
+await request('POST', ':commit', organization, editNote(`${historyRoot}/note-1`, { text: '' }), 403);
+await request('POST', ':commit', organization, editNote(`${historyRoot}/note-1`, { text: 'Updated text' }), 200);
 await request('POST', ':commit', member, { writes: [historyWrite('note-2', { type: 'note', text: 'Unauthorized', author: 'test-member', authorName: 'Member' })] }, 403);
 const statusEvent = historyWrite('status-4', { type: 'status', previousStatus: 'declined', status: 'confirmed', revision: 4, author: 'test-member', authorName: 'Member' });
 await request('POST', ':commit', member, { writes: [statusEvent] }, 403);
@@ -149,8 +155,10 @@ await request('POST', ':commit', member, { writes: [restoreGig, restoreDetails] 
 await request('POST', ':commit', organization, { writes: [restoreGig, restoreDetails] }, 200);
 await request('GET', 'gigPlanning/first/history', organization, undefined, 403);
 await request('GET', `gigPlanning/first/restores/${version}/history/backup-0`, organization, undefined, 200);
+await request('POST', ':commit', organization, editNote(`${historyRoot}/note-1`, { text: 'Inactive note' }), 403);
 await request('GET', `gigPlanning/first/restores/${version}/history`, member, undefined, 403);
 await request('POST', ':commit', organization, { writes: [restoredNote] }, 403);
+await request('POST', ':commit', organization, editNote(`${restore}/history/backup-0`, { text: 'Updated restored note' }), 200);
 const nextStatus = historyWrite('status-6', { type: 'status', previousStatus: 'accepted', status: 'confirmed', revision: 6, author: 'test-member', authorName: 'Member' });
 nextStatus.update.name = `${restore}/history/status-6`;
 await request('POST', ':commit', member, { writes: [{ update: { name: documentName, fields: fields({ status: 'confirmed', revision: 6 }) },
@@ -407,6 +415,11 @@ for (const scope of ['', `sandboxData/${newGeneration}/`]) {
   await request('PATCH', scope + 'gigPlanning/multi', organization, financials, 200);
   await request('GET', scope + 'gigPlanning/multi', member, undefined, 403);
   assert.equal((await request('GET', scope + 'gigPlanning/multi', organization, undefined, 200)).fields.technologyNet.stringValue, '450,00');
+  const dictatedName = `${prefix}/${scope}gigPlanning/multi/history/dictated`;
+  await request('POST', ':commit', organization, { writes: [{ update: { name: dictatedName,
+    fields: fields({ type: 'dictated', text: 'Original dictation', author: 'test-organization', authorName: 'Orga' }) },
+    updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }] }] }, 200);
+  await request('POST', ':commit', organization, editNote(dictatedName, { text: 'Corrected dictation' }), 200);
 }
 for (const scope of ['', `sandboxData/${newGeneration}/`]) {
   const pollPath = scope + 'rehearsalPolls/july';
