@@ -1,4 +1,4 @@
-import { markingId, markings, overviewColumns, setDurationLabel } from './planner.mjs';
+import { markingId, markings, overviewColumns, setDurationMinutesLabel } from './planner.mjs';
 
 export async function makeOverviewPdf(pdfLib, plan, collectionTitle) {
   const { PDFDocument, StandardFonts, rgb } = pdfLib;
@@ -16,9 +16,10 @@ export async function makeOverviewPdf(pdfLib, plan, collectionTitle) {
   const width = 595.28;
   const height = 841.89;
   const margin = 30;
+  const verticalMargin = 18;
   const gap = 14;
-  const headerBaseline = 33;
   const titleSize = 13;
+  const headerBaseline = verticalMargin + 10;
   const title = pdfText(`Törn On! / ${collectionTitle || 'Alle Sets'}`);
   const availableWidth = width - 2 * margin;
   const titleWidth = Math.min(bold.widthOfTextAtSize(title, titleSize), palette.length ? availableWidth * .55 : availableWidth);
@@ -38,7 +39,7 @@ export async function makeOverviewPdf(pdfLib, plan, collectionTitle) {
     legendX += textWidth + 9;
     return position;
   });
-  const top = Math.max(legendY, headerBaseline + (titleLines.length - 1) * 15) + 18;
+  const top = Math.max(legendY, headerBaseline + (titleLines.length - 1) * 15) + 15;
   const columnCount = Math.max(1, overviewColumns(plan.sets).length);
   const columnWidth = (width - 2 * margin - (columnCount - 1) * gap) / columnCount;
   let page;
@@ -86,8 +87,7 @@ export async function makeOverviewPdf(pdfLib, plan, collectionTitle) {
   }
 
   const blocks = plan.sets.map(set => {
-    const heading = wrap(set.title, bold, 10);
-    const duration = wrap(setDurationLabel(set, songs), bold, 8);
+    const heading = wrap(`${set.title} · ${setDurationMinutesLabel(set, songs)}`, bold, 10);
     const rows = set.entries.map((entry, index) => {
       const song = songs.get(entry.songId);
       const lines = wrap(`${index + 1}. ${song.title}`, font, 9);
@@ -95,32 +95,30 @@ export async function makeOverviewPdf(pdfLib, plan, collectionTitle) {
       return { lines, comment, color: colors.get(markingId(song)), height: lines.length * 12 + comment.length * 10 };
     });
     return {
-      set, heading, rows, duration,
-      blockHeight: heading.length * 13 + rows.reduce((sum, row) => sum + row.height, 0) + duration.length * 11,
+      set, heading, rows,
+      blockHeight: heading.length * 13 + rows.reduce((sum, row) => sum + row.height, 0),
     };
   });
   const columns = overviewColumns(blocks);
   const starts = new Set(columns.slice(1).map(blocks => blocks[0]));
   const fits = columns.every(blocks => blocks.reduce((sum, block) => sum + block.blockHeight + 13, 0)
-    <= height - top - margin);
+    <= height - top - verticalMargin);
 
   nextColumn();
   for (const block of blocks) {
-    const { set, heading, rows, duration, blockHeight } = block;
-    const durationHeight = duration.length * 11;
+    const { set, heading, rows, blockHeight } = block;
     if (fits && starts.has(block)) nextColumn();
-    if ((blockHeight <= height - top - margin && y - blockHeight < margin)
-      || y - heading.length * 13 - (rows[0]?.height ?? 0) - (rows.length <= 1 ? durationHeight : 0) < margin) nextColumn();
+    if ((blockHeight <= height - top - verticalMargin && y - blockHeight < verticalMargin)
+      || y - heading.length * 13 - (rows[0]?.height ?? 0) < verticalMargin) nextColumn();
     draw(heading, bold, 10, green);
-    for (const [index, row] of rows.entries()) {
-      if (y - row.height - (index === rows.length - 1 ? durationHeight : 0) < margin) {
+    for (const row of rows) {
+      if (y - row.height < verticalMargin) {
         nextColumn();
         draw(wrap(set.title + ' (Fortsetzung)', bold, 10), bold, 10, green);
       }
       draw(row.lines, font, 9, row.color);
       draw(row.comment, font, 7, green, 9);
     }
-    draw(duration, bold, 8, green);
     y -= 13;
   }
   return document.save();

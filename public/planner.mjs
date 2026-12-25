@@ -97,10 +97,14 @@ export function validSongDuration(value) {
     && Math.round(value * 100) / 100 === value;
 }
 
-export function setDurationLabel(set, songs) {
+export function setDurationMinutesLabel(set, songs) {
   const hundredths = set.entries.reduce((sum, entry) =>
     sum + Math.round((songs.get(entry.songId)?.durationMinutes ?? defaultSongDuration) * 100), 0);
-  return `Dauer: ${(hundredths / 100).toLocaleString('de-DE', { maximumFractionDigits: 2 })} Min.`;
+  return `${(hundredths / 100).toLocaleString('de-DE', { maximumFractionDigits: 2 })} Min.`;
+}
+
+export function setDurationLabel(set, songs) {
+  return `Dauer: ${setDurationMinutesLabel(set, songs)}`;
 }
 
 export function readPlan(value) {

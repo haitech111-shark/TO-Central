@@ -29,7 +29,7 @@ test('optional GEMA pairs survive plan serialization and the set total counts re
   assert.throws(() => readPlan({ ...plan, songs: [{ ...medley, durationMinutes: -1 }, ...plan.songs.slice(1)] }), /Invalid song/);
 });
 
-test('the overview PDF places the duration below the display name and omits GEMA metadata', async () => {
+test('the overview PDF places compact durations in set headings and omits GEMA metadata', async () => {
   const song = { id: 'song', title: '90er Medley', vocal: 'singer', durationMinutes: 5.5,
     gemaEntries: [{ title: 'Individual track', artist: 'The Artist' }] };
   const printed = [];
@@ -46,7 +46,7 @@ test('the overview PDF places the duration below the display name and omits GEMA
   };
   await makeOverviewPdf(pdfLib, { songs: [song, { id: 'outside', title: 'Other song', marking: 'orange' }],
     sets: [{ title: 'Block A', entries: [{ songId: song.id }] }] }, 'Schützenfest');
-  assert.deepEqual(printed.map(row => row.text), ['Törn On! / Schützenfest', 'Sängerin', 'Block A', '1. 90er Medley', 'Dauer: 5,5 Min.']);
+  assert.deepEqual(printed.map(row => row.text), ['Törn On! / Schützenfest', 'Sängerin', 'Block A · 5,5 Min.', '1. 90er Medley']);
   assert.equal(printed[0].y, printed[1].y);
   assert.ok(printed[1].x > printed[0].x + font.widthOfTextAtSize(printed[0].text, printed[0].size));
 });
