@@ -1,4 +1,4 @@
-import { monthRange, rehearsalDateResult, rehearsalDays } from './rehearsal-polls.mjs';
+import { monthRange, rehearsalDateResult, rehearsalDays, rehearsalShareText } from './rehearsal-polls.mjs';
 import { gigDateRangeLabel, pollDateLabel } from './gig-poll.mjs';
 
 const weekdays = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
@@ -19,6 +19,7 @@ export function createRehearsalView({ cloud, account, organizer, sandbox, html }
   let selectedVote;
   let expectedVote;
   let previewDate = '';
+  let shareComment = '';
   let busy = false;
   let failure = false;
   const stop = cloud.watchRehearsalPolls(organizer, records => {
@@ -44,7 +45,7 @@ export function createRehearsalView({ cloud, account, organizer, sandbox, html }
 
   function page(title, body) {
     target.innerHTML = `<section class="gig-workspace rehearsal-page">
-      ${route ? '<a href="#umfragen">‹ Umfragen</a>' : organizer ? '<a href="#booking">‹ Gigplanung</a>' : ''}
+      ${route ? '<a href="#umfragen">‹ Umfragen</a>' : ''}
       <header><div><h1>${html(title)}</h1></div></header>
       <p role="status">${html(status)}</p>${body}</section>`;
   }
@@ -139,7 +140,11 @@ export function createRehearsalView({ cloud, account, organizer, sandbox, html }
       selectedVote = new Set(expectedVote);
     }
     const showPreview = sandbox && organizer;
-    page(poll.title, `<form class="gig-detail-panel">
+    page(poll.title, `${organizer ? `<section class="gig-detail-panel">
+      <label>Kommentar zur WhatsApp-Nachricht (optional)
+        <textarea name="shareComment" rows="2" maxlength="1000">${html(shareComment)}</textarea></label>
+      <div class="actions" data-rehearsal-share></div></section>` : ''}
+      <form class="gig-detail-panel">
       <p>${canVote ? 'Setze ein Häkchen bei den Tagen, an denen du Zeit hast.' : 'Verfügbarkeit der Teilnehmenden'}</p>
       ${showPreview ? `<label>Zusagen simulieren
         <select name="previewDate">
@@ -165,6 +170,7 @@ export function createRehearsalView({ cloud, account, organizer, sandbox, html }
           <p>${names.length ? html(names.join(', ')) : 'Noch keine Zusagen'}${simulated ? ' <small>(Vorschau)</small>' : ''}</p></li>`;
       }).join('')}</ul>
       ${canVote ? `<button class="primary" type="submit"${busy ? ' disabled' : ''}>Antwort speichern</button>` : ''}</form>`);
+    if (organizer) bindSharing(poll);
     const form = target.querySelector('form');
     form.onchange = event => {
       const control = event.target;
@@ -193,6 +199,29 @@ export function createRehearsalView({ cloud, account, organizer, sandbox, html }
     };
   }
 
+  function bindSharing(poll) {
+    const url = new URL(`#umfragen?probe=${encodeURIComponent(poll.id)}`, location.href).href;
+    const comment = target.querySelector('[name="shareComment"]');
+    const sharing = target.querySelector('[data-rehearsal-share]');
+    function renderShare() {
+      const actions = [
+        ['In WhatsApp teilen', 'WhatsApp-Vorschau', rehearsalShareText(poll, url, shareComment)],
+        ['Erinnerung per WhatsApp teilen', 'Erinnerungsvorschau', rehearsalShareText(poll, url, shareComment, true)],
+      ];
+      const expanded = new Set([...sharing.querySelectorAll('details[open]')].map(item => item.dataset.preview));
+      sharing.innerHTML = actions.filter(([, , text]) => text).map(([label, preview, text]) => sandbox
+        ? `<details class="sandbox-share-preview" data-preview="${html(preview)}"${expanded.has(preview) ? ' open' : ''}>
+            <summary>${html(preview)}</summary><p>${html(text)}</p></details>`
+        : `<a class="mobile-finish" href="https://wa.me/?text=${html(encodeURIComponent(text))}"
+            target="_blank" rel="noopener noreferrer">${html(label)}</a>`).join('');
+    }
+    comment.oninput = () => {
+      shareComment = comment.value;
+      renderShare();
+    };
+    renderShare();
+  }
+
   async function perform(work, message) {
     if (busy) return;
     const activeRoute = route;
@@ -215,6 +244,7 @@ export function createRehearsalView({ cloud, account, organizer, sandbox, html }
         route = nextRoute;
         selectedVote = undefined;
         previewDate = '';
+        shareComment = '';
         if (route === 'neu') {
           const today = new Date();
           const month = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;

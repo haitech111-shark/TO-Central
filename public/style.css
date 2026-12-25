@@ -500,7 +500,7 @@ body[data-environment="test"] {
 .rehearsal-results li { padding: .5rem; border: 1px solid currentColor; border-radius: .35rem; }
 .rehearsal-results li > div { display: flex; align-items: center; gap: .5rem; }
 .rehearsal-results li p { margin: .25rem 0 0; overflow-wrap: anywhere; }
-.rehearsal-unanimous { color: #145a3e; font-weight: 750; }
+.rehearsal-unanimous { display: inline-grid; place-items: center; flex: 0 0 1.8rem; height: 1.8rem; margin-inline-start: auto; border-radius: 50%; background: #d7f4e3; color: #145a3e; font-size: 1.3rem; font-weight: 800; }
 [data-poll-day] + [data-poll-day] { margin-top: 1.25rem; }
 @media (max-width: 580px) {
   [data-planner-mode="desktop"] main:has(.planner-sets) { overflow-x: auto; }

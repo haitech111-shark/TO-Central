@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { monthRange, prepareRehearsalPoll, rehearsalDateResult, rehearsalDays } from '../public/rehearsal-polls.mjs';
+import { monthRange, prepareRehearsalPoll, rehearsalDateResult, rehearsalDays, rehearsalShareText } from '../public/rehearsal-polls.mjs';
 
 test('a calendar period includes its endpoints and defaults to weekdays', () => {
   assert.deepEqual(monthRange('2028-02'), { start: '2028-02-01', end: '2028-02-29' });
@@ -20,4 +20,14 @@ test('only selected dates enter the poll and unanimity requires every participan
   assert.equal(rehearsalDateResult(poll, date).unanimous, false);
   poll.votes.chris = [date];
   assert.deepEqual(rehearsalDateResult(poll, date), { names: ['Alice', 'Chris'], unanimous: true });
+});
+
+test('a saved empty rehearsal answer does not receive a reminder', () => {
+  const poll = { title: 'Probe im Juli', start: '2027-07-01', end: '2027-07-31',
+    participants: { anna: 'Anna', tim: 'Tim', joerg: 'Jörg' }, voters: ['anna', 'tim', 'joerg'],
+    votes: { anna: [], tim: ['2027-07-01'] } };
+  assert.equal(rehearsalShareText(poll, 'link', 'Bitte den Aufbau einplanen.', true),
+    'Jörg, bitte noch abstimmen!\n„Probe im Juli“ vom 01.07.2027 bis 31.07.2027\nBitte den Aufbau einplanen.\nHier abstimmen: link');
+  assert.equal(rehearsalShareText({ ...poll, votes: { ...poll.votes, joerg: [] } }, 'link', '', true), '');
+  assert.match(rehearsalShareText(poll, 'link'), /^Es gibt eine neue Probenumfrage/);
 });

@@ -530,11 +530,13 @@ function render() {
   const mobileRoute = new URLSearchParams(parameters);
   const pollId = route === 'umfrage' ? mobileRoute.get('gig') : null;
   if (pollView && pollView.id !== pollId) stopPollView();
-  const visiblePages = Object.fromEntries(Object.entries(pages).filter(([page]) =>
-    areaAvailable(page)));
+  const visiblePages = Object.fromEntries(Object.entries(pages).flatMap(([page, title]) => {
+    const entries = areaAvailable(page) ? [[page, title]] : [];
+    if (page === 'booking' && hosted) entries.push(['umfragen', 'Umfragen']);
+    return entries;
+  }));
   if (!sandboxMode && memberAdmin) visiblePages.mitglieder = 'Mitglieder verwalten';
   if (hosted && !sandboxMode && memberAdmin) visiblePages.backups = 'Backups';
-  if (hosted && !areaAvailable('booking')) visiblePages.umfragen = 'Umfragen';
   const fallback = areaAvailable('planer') ? 'planer' : Object.keys(visiblePages)[0];
   const page = route === 'umfrage' || (hosted && route === 'umfragen') ? route : mobile && (route === 'home' || !route) ? 'home'
     : Object.hasOwn(visiblePages, route) ? route : fallback;
@@ -556,8 +558,6 @@ function render() {
   nav.innerHTML = Object.entries(visiblePages).map(([key, title]) => {
     const current = key === page && key !== 'planer';
     const link = `<a href="#${key}" ${current ? 'aria-current="page"' : ''}>${title}</a>`;
-    if (key === 'booking' && hosted) return `<div class="nav-group">${link}<div class="collection-nav">
-      <a href="#umfragen" ${page === 'umfragen' ? 'aria-current="page"' : ''}>Umfragen</a></div></div>`;
     if (key !== 'planer') return link;
     return `<div class="nav-group">${link}<div class="collection-nav" role="group" aria-label="Set-Sammlungen">
       <a href="#planer" ${page === 'planer' && !selectedCollectionId ? 'aria-current="page"' : ''}>Alle Sets</a>
@@ -1065,7 +1065,7 @@ function renderGigBoard() {
   }
 
   const header = `<header class="mobile-title"><h1>${currentPage === 'booking' ? 'Gigplanung' : 'Gigs'}</h1>${gigs && !gigError
-    ? `<div class="actions">${currentPage === 'booking' ? (hosted ? '<a href="#umfragen">Umfragen</a>' : '') + button('Import / Sicherung', 'gig-backup') : ''}
+    ? `<div class="actions">${currentPage === 'booking' ? button('Import / Sicherung', 'gig-backup') : ''}
       ${button(plannerMode() === 'mobile' ? '+' : 'Neuer Gig', 'gig-new', 'class="primary gig-new" aria-label="Neuer Gig"')}</div>` : ''}</header>`;
   if (gigError || !gigs) {
     app.innerHTML = `${header}<p role="status">${gigError

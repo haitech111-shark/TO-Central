@@ -116,7 +116,7 @@ Mit der ersten Kundenanfrage entsteht ein Gig im Status **Anfrage**. Wird die An
 
 ### Kalender und Bandumfrage
 
-Unter **Gigplanung → Umfragen** stehen Gig-Umfragen und Probenumfragen. Für Proben kann die Gigplanung einen Monat oder einen Zeitraum wählen und einzelne Tage auswählen. Wer an der Umfrage teilnimmt, markiert die passenden Tage. Zusagen sind für die Teilnehmenden sichtbar. Ein grünes Häkchen erscheint, sobald alle vorgesehenen Personen an einem Tag Zeit haben.
+Unter **Umfragen** stehen Gig-Umfragen und Probenumfragen. Für Proben kann die Gigplanung einen Monat oder einen Zeitraum wählen und einzelne Tage auswählen. Wer an der Umfrage teilnimmt, markiert die passenden Tage. Zusagen sind für die Teilnehmenden sichtbar. Ein grünes Häkchen erscheint, sobald alle vorgesehenen Personen an einem Tag Zeit haben. Die Gigplanung kann Einladungen und Erinnerungen über WhatsApp teilen und einen Kommentar zur Nachricht ergänzen. Erinnerungen nennen die Teilnehmenden, die noch keine Antwort gespeichert haben.
 
 1. Beim Erfassen einer Anfrage mit Datum legt TO-Central sofort einen Termin im Kalender **Törn On! Anfragen** an. Bei einer Anfrage ohne Datum entsteht zunächst die Gig-Karte. Der Kalendereintrag wird angelegt, sobald ein Datum für die Anfrage eingetragen wird. Der Eintrag ist dem Gig zugeordnet. Änderungen und erneute Speicherversuche sollen keine doppelten Termine erzeugen.
 2. Auf der Karte im Status **Anfrage** startet die Aktion **Umfrage an Band erstellen** eine Verfügbarkeitsabfrage in TO-Central. Die Teilnehmenden werden zentral aus den freigeschalteten Google-Konten konfiguriert. Beim Erstellen übernimmt die Umfrage diese Auswahl für den jeweiligen Gig.
