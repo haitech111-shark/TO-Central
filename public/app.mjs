@@ -585,7 +585,7 @@ function render() {
     const organizer = areaAvailable('booking');
     if (rehearsalView?.account !== user || rehearsalView?.organizer !== organizer) {
       rehearsalView?.close();
-      rehearsalView = createRehearsalView({ cloud, account: user, organizer, html });
+      rehearsalView = createRehearsalView({ cloud, account: user, organizer, sandbox: sandboxMode, html });
     }
     rehearsalView.render(app, mobileRoute.get('probe'));
     return;

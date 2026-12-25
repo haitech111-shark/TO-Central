@@ -3,8 +3,11 @@ import { gigDateRangeLabel, pollDateLabel } from './gig-poll.mjs';
 
 const weekdays = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 const monthFormat = new Intl.DateTimeFormat('de-DE', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const voteDateFormat = new Intl.DateTimeFormat('de-DE', {
+  weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC',
+});
 
-export function createRehearsalView({ cloud, account, organizer, html }) {
+export function createRehearsalView({ cloud, account, organizer, sandbox, html }) {
   const email = account.email?.toLowerCase();
   let polls;
   let gigPolls;
@@ -15,6 +18,7 @@ export function createRehearsalView({ cloud, account, organizer, html }) {
   let draft;
   let selectedVote;
   let expectedVote;
+  let previewDate = '';
   let busy = false;
   let failure = false;
   const stop = cloud.watchRehearsalPolls(organizer, records => {
@@ -134,20 +138,42 @@ export function createRehearsalView({ cloud, account, organizer, html }) {
       expectedVote = poll.votes[email];
       selectedVote = new Set(expectedVote);
     }
+    const showPreview = sandbox && organizer;
     page(poll.title, `<form class="gig-detail-panel">
       <p>${canVote ? 'Setze ein Häkchen bei den Tagen, an denen du Zeit hast.' : 'Verfügbarkeit der Teilnehmenden'}</p>
+      ${showPreview ? `<label>Zusagen simulieren
+        <select name="previewDate">
+          <option value="">Ohne Simulation</option>
+          ${poll.dates.map(date => `<option value="${html(date)}"${previewDate === date ? ' selected' : ''}>${html(voteDate(date))}</option>`).join('')}
+        </select>
+        <small>Für den gewählten Tag zeigt die Vorschau Zusagen der übrigen Teilnehmenden. Die Vorschau wird nicht gespeichert.</small>
+      </label>` : ''}
       <ul class="rehearsal-results">${poll.dates.map(date => {
-        const { names, unanimous } = rehearsalDateResult(poll, date);
+        const simulated = showPreview && date === previewDate;
+        const votes = simulated ? { ...poll.votes } : poll.votes;
+        if (simulated) {
+          for (const voter of poll.voters) {
+            if (voter !== email) votes[voter] = [date];
+          }
+        }
+        const { names, unanimous } = rehearsalDateResult({ ...poll, votes }, date);
+        const dateLabel = html(voteDate(date));
         return `<li><div>${canVote ? `<label class="checkbox"><input type="checkbox" name="date" value="${html(date)}"
-          ${selectedVote.has(date) ? 'checked' : ''}${busy ? ' disabled' : ''}> ${html(pollDateLabel(date))}</label>`
-          : `<strong>${html(pollDateLabel(date))}</strong>`}
+          ${selectedVote.has(date) ? 'checked' : ''}${busy ? ' disabled' : ''}> ${dateLabel}</label>`
+          : `<strong>${dateLabel}</strong>`}
           ${unanimous ? '<span class="rehearsal-unanimous" title="Alle haben Zeit" aria-label="Alle haben Zeit">✓</span>' : ''}</div>
-          <p>${names.length ? html(names.join(', ')) : 'Noch keine Zusagen'}</p></li>`;
+          <p>${names.length ? html(names.join(', ')) : 'Noch keine Zusagen'}${simulated ? ' <small>(Vorschau)</small>' : ''}</p></li>`;
       }).join('')}</ul>
       ${canVote ? `<button class="primary" type="submit"${busy ? ' disabled' : ''}>Antwort speichern</button>` : ''}</form>`);
     const form = target.querySelector('form');
     form.onchange = event => {
       const control = event.target;
+      if (control.name === 'previewDate') {
+        previewDate = control.value;
+        draw();
+        target.querySelector('[name="previewDate"]')?.focus({ preventScroll: true });
+        return;
+      }
       if (control.name !== 'date') return;
       if (control.checked) selectedVote.add(control.value);
       else selectedVote.delete(control.value);
@@ -188,6 +214,7 @@ export function createRehearsalView({ cloud, account, organizer, html }) {
       if (nextRoute !== route) {
         route = nextRoute;
         selectedVote = undefined;
+        previewDate = '';
         if (route === 'neu') {
           const today = new Date();
           const month = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
@@ -198,4 +225,8 @@ export function createRehearsalView({ cloud, account, organizer, html }) {
       draw();
     },
   };
+}
+
+function voteDate(date) {
+  return voteDateFormat.format(new Date(date + 'T00:00:00Z'));
 }
