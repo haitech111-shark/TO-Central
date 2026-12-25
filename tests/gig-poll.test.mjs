@@ -27,6 +27,17 @@ test('removing a substitute reopens the slot and nonparticipants cannot vote', (
   assert.equal(changePoll({ ...first, completedAt: 1 }, 'alice@example.test', 'vote', 'yes'), undefined);
 });
 
+test('a multi-day poll tracks each person separately on each day', () => {
+  const first = createPoll({ ...gig, endDate: '2027-06-22' }, { alice: 'Alice', bob: 'Bob' });
+  assert.deepEqual(first.days, ['2027-06-21', '2027-06-22']);
+  const vote = { ...first, ...changePoll(first, 'alice', 'vote', 'yes', first.days[0]) };
+  assert.equal(vote.pending.length, 3);
+  const replacement = { ...vote, ...changePoll(vote, 'alice', 'replacement', 'Marie', first.days[1]) };
+  assert.deepEqual(replacement.pending, ['2027-06-21:bob', '2027-06-22:bob']);
+  assert.equal(changePoll(replacement, 'alice', 'vote', 'yes', '2027-06-23'), undefined);
+  assert.equal(pollReminderText(replacement, 'link'), 'Bob, bitte noch abstimmen!\nStadtfest Gütersloh vom 21.06.2027 bis 22.06.2027\nlink');
+});
+
 test('the WhatsApp invitation includes the gig, date and direct link', () => {
   const link = 'https://to-zentrale.web.app/#umfrage?gig=test';
   assert.equal(pollShareText(gig, link), `Es gibt eine neue Umfrage für „Stadtfest Gütersloh“ am 21.06.2027. Hier abstimmen: ${link}`);

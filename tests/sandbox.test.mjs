@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { sandboxGig, sandboxHistory, sandboxPlanning, sandboxReason } from '../public/sandbox.mjs';
+import { sandboxGig, sandboxHistory, sandboxPlanning, sandboxPoll, sandboxReason } from '../public/sandbox.mjs';
 
 test('sandbox snapshots replace prices and free-text notes and exclude calendar connections', () => {
   const gig = { title: 'Stadtfest', date: '2027-06-21', notes: 'Intern: 3.800 Euro', calendarSync: { token: 'live' },
@@ -15,6 +15,8 @@ test('sandbox snapshots replace prices and free-text notes and exclude calendar 
   assert.notEqual(details.price, '950 €');
   assert.doesNotMatch(details.nextAction, /950/);
   assert.match(sandboxReason({ text: 'Private Begründung' }).text, /^Beispiel:/);
+  assert.match(sandboxPoll({ comment: 'Interne Rücksprache', date: '2027-06-21' }).comment, /^Beispiel:/);
+  assert.equal(sandboxReason({ text: 'Private Rückmeldung', pollCreatedAt: 123 }).pollCreatedAt, 123);
 });
 
 test('sandbox history preserves actions and timestamps and redacts free text for all entry types', () => {

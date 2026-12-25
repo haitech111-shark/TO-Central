@@ -29,6 +29,10 @@ export function sandboxHistory(entry) {
   return { ...record, text: historyText[entry.type] ?? 'Beispiel: Die Gigplanung wurde aktualisiert.' };
 }
 
-export function sandboxReason({ text }) {
-  return { text: text ? 'Beispiel: An diesem Tag besteht bereits ein anderer Termin.' : '' };
+export function sandboxPoll({ comment, ...poll }) {
+  return comment === undefined ? poll : { ...poll, comment: comment ? 'Beispiel: Bitte die Zeiten für Aufbau und Soundcheck einplanen.' : '' };
+}
+
+export function sandboxReason({ text, ...record }) {
+  return { ...record, text: text ? 'Beispiel: Rückmeldung zur Verfügbarkeit an diesem Tag.' : '' };
 }

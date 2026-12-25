@@ -10,7 +10,8 @@ test('production backups round-trip private gig history and open and completed p
     ['gigPolls/summer', { completedAt: null, createdAt: 1700000000000 }],
     ['gigPolls/summer/reasons/voter@example.test', { text: 'Unavailable' }],
     ['gigs/winter', { title: 'Winter festival' }],
-    ['gigPolls/winter', { completedAt: 1700000000000 }],
+    ['gigPolls/winter', { completedAt: 1700000000000, endDate: '2027-01-03', comment: 'Bring the second setup' }],
+    ['gigPolls/winter/reasons/2027-01-03:voter@example.test', { text: 'Available from 16:00', pollCreatedAt: 1699999999000 }],
   ]);
   assert.deepEqual(readProductionBackup(JSON.parse(JSON.stringify(createProductionBackup(documents)))), documents);
 });

@@ -10,8 +10,8 @@ import { readPlan } from './planner.mjs';
 import { needsCalendarSync } from './gig-calendar.mjs';
 import { calendarEventsScope } from './google-calendar.mjs';
 import { changeGigChecklist, statusHistory } from './gigs.mjs';
-import { changePoll, createPoll } from './gig-poll.mjs';
-import { sandboxGig, sandboxHistory, sandboxPlanning, sandboxReason } from './sandbox.mjs';
+import { changePoll, createPoll, pollSlot, sameGigDates } from './gig-poll.mjs';
+import { sandboxGig, sandboxHistory, sandboxPlanning, sandboxPoll, sandboxReason } from './sandbox.mjs';
 import { backupTimestampFields, createProductionBackup, readProductionBackup } from './production-backup.mjs';
 
 function packBackupDocument(source) {
@@ -128,7 +128,7 @@ export async function connectPlan({ sandbox = false } = {}) {
       if (details.exists()) await stage(['gigPlanning', id], sandboxPlanning(details.data(), index));
       for (const event of history.docs) await stage(['gigPlanning', id, 'history', event.id], sandboxHistory(event.data()));
       if (poll.exists()) {
-        await stage(['gigPolls', id], poll.data());
+        await stage(['gigPolls', id], sandboxPoll(poll.data()));
         const reasons = await getDocsFromServer(collection(database, 'gigPolls', id, 'reasons'));
         for (const reason of reasons.docs) await stage(['gigPolls', id, 'reasons', reason.id], sandboxReason(reason.data()));
       }
@@ -244,11 +244,16 @@ export async function connectPlan({ sandbox = false } = {}) {
       listen(dataDoc('gigs', id), snapshot => receive('gig', snapshot.data() ?? null));
       return () => handles.forEach(cancel => cancel());
     },
-    readPollReason: async (id, email) => (await getDocFromServer(dataDoc('gigPolls', id, 'reasons', email))).data()?.text ?? '',
-    async readPollReasons(id) {
-      const records = await getDocsFromServer(dataCollection('gigPolls', id, 'reasons'));
-      return Object.fromEntries(records.docs.map(record => [record.id, record.data().text]));
+    async readPollReason(id, poll, email, day) {
+      const record = (await getDocFromServer(dataDoc('gigPolls', id, 'reasons', pollSlot(poll, email, day)))).data();
+      return record && (!record.pollCreatedAt || record.pollCreatedAt.isEqual(poll.createdAt)) ? record.text : '';
     },
+    async readPollReasons(id, poll) {
+      const records = await getDocsFromServer(dataCollection('gigPolls', id, 'reasons'));
+      return Object.fromEntries(records.docs.filter(record => !record.data().pollCreatedAt
+        || record.data().pollCreatedAt.isEqual(poll.createdAt)).map(record => [record.id, record.data().text]));
+    },
+    savePollComment: (id, comment) => updateDoc(dataDoc('gigPolls', id), { comment }),
     createGigPoll: id => runTransaction(database, async transaction => {
       const reference = dataDoc('gigPolls', id);
       const [gigSnapshot, existing, config] = await Promise.all([
@@ -257,7 +262,7 @@ export async function connectPlan({ sandbox = false } = {}) {
       const gig = gigSnapshot.data();
       const participants = config.data()?.participants ?? {};
       if (gig?.status !== 'inquiry') return 'closed';
-      if (existing.exists() && existing.data().date === gig.date) return 'exists';
+      if (existing.exists() && sameGigDates(existing.data(), gig)) return 'exists';
       if (!Object.keys(participants).length) return 'no-participants';
       const revision = (existing.data()?.revision ?? 0) + 1;
       transaction.set(reference, { ...createPoll(gig, participants), revision, createdAt: serverTimestamp() });
@@ -266,21 +271,22 @@ export async function connectPlan({ sandbox = false } = {}) {
       }));
       return true;
     }),
-    updateGigPoll: (id, email, action, value, reason = '') => runTransaction(database, async transaction => {
+    updateGigPoll: (id, email, action, value, reason = '', day) => runTransaction(database, async transaction => {
       const reference = dataDoc('gigPolls', id);
       const gigReference = dataDoc('gigs', id);
       const [pollSnapshot, gigSnapshot] = await Promise.all([transaction.get(reference), transaction.get(gigReference)]);
       const gig = gigSnapshot.data();
       const current = pollSnapshot.data();
-      const updated = changePoll(current, email, action, value);
-      if (!updated || gig?.status !== 'inquiry' || gig.date !== current.date) return 'closed';
+      const updated = changePoll(current, email, action, value, day);
+      if (!updated || gig?.status !== 'inquiry' || !sameGigDates(gig, current)) return 'closed';
       const complete = !updated.pending.length;
       if (complete && fresh(gig.calendarSync)) return 'calendar-busy';
       transaction.update(reference, { ...updated, completedAt: complete ? serverTimestamp() : null });
-      if (action === 'vote') transaction.set(doc(reference, 'reasons', email), { text: value === 'no' ? reason : '' });
+      if (action === 'vote') transaction.set(doc(reference, 'reasons', pollSlot(current, email, day)),
+        { text: reason, pollCreatedAt: current.createdAt });
       if (complete) {
         const accepted = { status: 'accepted', revision: gig.revision + 1 };
-        transaction.update(gigReference, { ...accepted, pollAcceptedDate: gig.date });
+        transaction.update(gigReference, { ...accepted, pollAcceptedDate: gig.date, pollAcceptedEndDate: gig.endDate || '' });
         transaction.set(doc(historyRef(id, gig.historyVersion), `status-${accepted.revision}`), historyEntry({
           type: 'status', previousStatus: 'inquiry', ...accepted, text: 'Umfrage erfolgreich',
         }));

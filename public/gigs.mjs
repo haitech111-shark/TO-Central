@@ -9,7 +9,13 @@ export const gigStatuses = Object.freeze({
   completed: 'Fertig',
 });
 
-export function prepareGig({ title, date, location, notes, status, venueAddress }, existing) {
+function validGigDate(date) {
+  if (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(date)) return false;
+  const parsed = new Date(date + 'T00:00:00Z');
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+}
+
+export function prepareGig({ title, date, endDate, location, notes, status, venueAddress }, existing) {
   const gig = {
     title: title.trim(),
     date: date.trim(),
@@ -22,11 +28,12 @@ export function prepareGig({ title, date, location, notes, status, venueAddress 
   if (!gig.title || gig.title.length > 120 || gig.location.length > 160 || gig.notes.length > 2000 || (gig.venueAddress?.length ?? 0) > 400) {
     return { error: 'fields' };
   }
-  if (gig.date) {
-    const parsedDate = new Date(gig.date + 'T00:00:00Z');
-    if (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(gig.date) || !Number.isFinite(parsedDate.getTime())
-      || parsedDate.toISOString().slice(0, 10) !== gig.date) return { error: 'date' };
-  }
+  if (gig.date && !validGigDate(gig.date)) return { error: 'date' };
+  const lastDay = endDate?.trim() ?? '';
+  if (lastDay && (!gig.date || !validGigDate(lastDay) || lastDay < gig.date)) return { error: 'date-range' };
+  // Keep the original data shape for single-day gigs. An empty field clears an old range.
+  if (lastDay && lastDay !== gig.date) gig.endDate = lastDay;
+  else if (existing?.endDate) gig.endDate = '';
   if (!Object.hasOwn(gigStatuses, gig.status)) return { error: 'status' };
   return { gig };
 }
@@ -49,7 +56,7 @@ export function preparePlanning(values, existing = {}) {
 export function statusHistory(gig, existing) {
   const changes = [];
   if (existing) {
-    const labels = { title: 'Name', date: 'Datum', location: 'Veranstaltungsort', venueAddress: 'Auftrittsadresse', notes: 'Bandinterne Notizen' };
+    const labels = { title: 'Name', date: 'Beginn', endDate: 'Ende', location: 'Veranstaltungsort', venueAddress: 'Auftrittsadresse', notes: 'Bandinterne Notizen' };
     for (const [field, label] of Object.entries(labels)) {
       if ((existing[field] ?? '') !== (gig[field] ?? '')) changes.push(`${label}: ${existing[field] || '–'} → ${gig[field] || '–'}`);
     }
@@ -96,12 +103,17 @@ const gigTasks = Object.freeze({
 
 export const manualGigTasks = Object.freeze(Object.values(gigTasks).flat().filter(task => !task.automatic).map(task => task.id));
 
+export function gigPollAccepted(gig) {
+  return typeof gig.pollAcceptedDate === 'string' && gig.pollAcceptedDate === gig.date
+    && (gig.pollAcceptedEndDate || '') === (gig.endDate || '');
+}
+
 export function gigChecklist(gig, details = {}) {
   const stages = Object.keys(gigStatuses).filter(status => status !== 'declined');
   const previous = gig.status === 'declined' ? ['inquiry'] : stages.slice(0, stages.indexOf(gig.status));
   return [gig.status, ...previous.reverse()].map(status => ({ status, tasks: (gigTasks[status] ?? []).map(task => ({
     ...task,
-    done: task.automatic ? typeof gig.pollAcceptedDate === 'string' && gig.pollAcceptedDate === gig.date : (details.completedTasks ?? []).includes(task.id),
+    done: task.automatic ? gigPollAccepted(gig) : (details.completedTasks ?? []).includes(task.id),
   })) }));
 }
 

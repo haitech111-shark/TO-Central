@@ -36,6 +36,14 @@ function calendarFixture() {
   return { calendar, entries };
 }
 
+test('a multi-day gig creates one all-day event through the inclusive end date', async () => {
+  const { calendar, entries } = calendarFixture();
+  await syncCalendarEvent(calendar, { ...gig, endDate: '2028-01-02' }, config);
+  const [event] = entries.inquiries.values();
+  assert.deepEqual(event.start, { date: '2027-12-31' });
+  assert.deepEqual(event.end, { date: '2028-01-03' });
+});
+
 test('undated gigs stay out of both calendars and accepted gigs stay in inquiries', () => {
   assert.equal(calendarTarget({ ...gig, date: '' }), null);
   assert.equal(needsCalendarSync({ ...gig, date: '' }), false);

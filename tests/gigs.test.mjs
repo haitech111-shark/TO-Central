@@ -19,6 +19,14 @@ test('editing a gig increments its revision and can retain it as declined', () =
   assert.equal(existing.status, 'inquiry');
 });
 
+test('a gig accepts an inclusive end date and rejects inverted or incomplete ranges', () => {
+  const { gig } = prepareGig({ ...fields, date: '2027-12-31', endDate: '2028-01-02' });
+  assert.equal(gig.endDate, '2028-01-02');
+  assert.equal(prepareGig({ ...fields, date: '2027-12-31', endDate: '2027-12-30' }).error, 'date-range');
+  assert.equal(prepareGig({ ...fields, endDate: '2028-01-02' }).error, 'date-range');
+  assert.equal(prepareGig({ ...fields, status: 'inquiry', endDate: '' }, gig).gig.endDate, '');
+});
+
 test('invalid dates, empty titles, oversized notes and unknown statuses are rejected', () => {
   assert.equal(prepareGig({ ...fields, date: '2027-02-29' }).error, 'date');
   assert.equal(prepareGig({ ...fields, title: '  ' }).error, 'fields');

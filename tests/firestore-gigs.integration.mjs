@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { changePoll, createPoll } from '../public/gig-poll.mjs';
 
 const project = process.env.GCLOUD_PROJECT;
 const host = process.env.FIRESTORE_EMULATOR_HOST;
@@ -356,4 +357,47 @@ await request('POST', ':commit', admin, restoreWrites, 403);
 await request('POST', ':commit', bandAdmin, { writes: [restoreWrites.writes[0]] }, 403);
 await request('POST', ':commit', bandAdmin, restoreWrites, 200);
 await request('GET', 'gigs/first', member, undefined, 404);
-console.log('Production, sandbox and backup restore authorization verified.');
+for (const scope of ['', `sandboxData/${newGeneration}/`]) {
+  const dailyParticipants = { [voterAddress]: 'Member' };
+  await request('PATCH', scope + 'gigSettings/pollParticipants', admin, { participants: dailyParticipants }, 200);
+  const event = { ...gig, date: '2027-06-21', endDate: '2027-06-23' };
+  const gigName = prefix + '/' + scope + 'gigs/multi';
+  await request('PATCH', scope + 'gigs/multi', member, event, 200);
+  await request('PATCH', scope + 'gigs/multi', member, { ...event, endDate: '2027-06-20', revision: 2 }, 403);
+  const pollPath = scope + 'gigPolls/multi';
+  const pollName = prefix + '/' + pollPath;
+  const initial = createPoll(event, dailyParticipants);
+  await request('POST', ':commit', organization, { writes: [{
+    update: { name: pollName, fields: fields(initial) },
+    updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }],
+  }] }, 200);
+  const comment = { update: { name: pollName, fields: fields({ comment: 'Bring the second setup on day two.' }) },
+    updateMask: { fieldPaths: ['comment'] } };
+  await request('POST', ':commit', member, { writes: [comment] }, 403);
+  await request('POST', ':commit', organization, { writes: [comment] }, 200);
+  const created = await request('GET', pollPath, member, undefined, 200);
+  let state = initial;
+  for (const [index, day] of initial.days.entries()) {
+    const vote = index === 1 ? 'no' : 'yes';
+    const updated = changePoll(state, voterAddress, 'vote', vote, day);
+    state = { ...state, ...updated };
+    const voteWrite = { update: { name: pollName, fields: fields(updated) }, updateMask: { fieldPaths: Object.keys(updated) } };
+    const reason = { update: { name: `${pollName}/reasons/${day}:${voterAddress}`,
+      fields: { ...fields({ text: 'Comment on this day' }), pollCreatedAt: created.fields.createdAt } } };
+    await request('POST', ':commit', member, { writes: [voteWrite, reason] }, 200);
+    await request('GET', `${pollPath}/reasons/${day}:${voterAddress}`, member, undefined, 200);
+    await request('GET', `${pollPath}/reasons/${day}:${voterAddress}`, bob, undefined, 403);
+    await request('GET', `${pollPath}/reasons/${day}:${voterAddress}`, organization, undefined, 200);
+  }
+  assert.equal((await request('GET', scope + 'gigs/multi', member, undefined, 200)).fields.status.stringValue, 'inquiry');
+  const replacement = changePoll(state, voterAddress, 'replacement', 'Marie', initial.days[1]);
+  const accepted = { status: 'accepted', revision: 2, pollAcceptedDate: event.date, pollAcceptedEndDate: event.endDate };
+  await request('POST', ':commit', organization, { writes: [{
+    update: { name: pollName, fields: fields(replacement) }, updateMask: { fieldPaths: Object.keys(replacement) },
+    updateTransforms: [{ fieldPath: 'completedAt', setToServerValue: 'REQUEST_TIME' }],
+  }, {
+    update: { name: gigName, fields: fields(accepted) }, updateMask: { fieldPaths: Object.keys(accepted) },
+  }] }, 200);
+  assert.equal((await request('GET', scope + 'gigs/multi', member, undefined, 200)).fields.status.stringValue, 'accepted');
+}
+console.log('Production and sandbox rules verified, including daily votes, private comments and backup restore.');

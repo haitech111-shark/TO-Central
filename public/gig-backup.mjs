@@ -33,9 +33,9 @@ export function readGigBackup(value) {
       throw new Error('Invalid gig backup entry.');
     }
     ids.add(source.id);
-    const { id, title, notes, date, location, status, venueAddress = '' } = source;
-    if (![title, notes, date, location, venueAddress].every(field => typeof field === 'string')) throw new Error('Invalid gig fields.');
-    const validated = prepareGig({ title, notes, date, location, status, venueAddress }, { revision: 0 });
+    const { id, title, notes, date, endDate = '', location, status, venueAddress = '' } = source;
+    if (![title, notes, date, endDate, location, venueAddress].every(field => typeof field === 'string')) throw new Error('Invalid gig fields.');
+    const validated = prepareGig({ title, notes, date, endDate, location, status, venueAddress }, { revision: 0 });
     if (validated.error) throw new Error('Invalid gig fields.');
     const details = Object.fromEntries(Object.keys(planningFields).map(field => {
       const fieldValue = record.details[field] ?? '';
@@ -54,6 +54,11 @@ export function readGigBackup(value) {
       const marker = source.pollAcceptedDate;
       if (typeof marker !== 'string' || (marker && !/^\d{4}-\d{2}-\d{2}$/.test(marker))) throw new Error('Invalid poll date.');
       gig.pollAcceptedDate = marker;
+    }
+    if (source.pollAcceptedEndDate !== undefined) {
+      const marker = source.pollAcceptedEndDate;
+      if (typeof marker !== 'string' || (marker && !/^\d{4}-\d{2}-\d{2}$/.test(marker))) throw new Error('Invalid poll end date.');
+      gig.pollAcceptedEndDate = marker;
     }
     return { gig: { id, ...gig }, details, history: record.history.map(readHistory) };
   });

@@ -19,7 +19,7 @@ export async function removeGigCalendarEvents(calendar, gigId, config) {
 }
 
 function allDayEvent(gig) {
-  const end = new Date(gig.date + 'T00:00:00Z');
+  const end = new Date((gig.endDate || gig.date) + 'T00:00:00Z');
   end.setUTCDate(end.getUTCDate() + 1);
   return {
     summary: gig.title,

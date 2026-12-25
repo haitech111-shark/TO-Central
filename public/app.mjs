@@ -1,13 +1,13 @@
 import { demo } from './demo.mjs';
 import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overviewColumns, collectionSets, saveCollection, addSet, removeSet, markingId, markings } from './planner.mjs';
 import { makeOverviewPdf } from './overview-pdf.mjs';
-import { changeGigChecklist, gigChecklist, gigStatuses, prepareGig, preparePlanning, planningFields, statusHistory, nextGigAction } from './gigs.mjs';
+import { changeGigChecklist, gigChecklist, gigPollAccepted, gigStatuses, prepareGig, preparePlanning, planningFields, statusHistory, nextGigAction } from './gigs.mjs';
 import { calendarTarget, needsCalendarSync, removeGigCalendarEvents, syncCalendarEvent } from './gig-calendar.mjs';
 import { googleCalendar } from './google-calendar.mjs';
 import { areaNames, defaultAccess, canAccessArea } from './access.mjs';
 import { createGigBackup, readGigBackup } from './gig-backup.mjs';
 import { createBackupsView } from './backups-view.mjs';
-import { pollDateLabel, pollReminderText, pollShareText } from './gig-poll.mjs';
+import { gigDateRangeLabel, pollDateLabel, pollDays, pollReminderText, pollShareText, pollSlot, sameGigDates } from './gig-poll.mjs';
 import { sandboxGig, sandboxHistory, sandboxPlanning } from './sandbox.mjs';
 
 const app = document.querySelector('#app');
@@ -1060,12 +1060,6 @@ function renderGigBoard() {
     return;
   }
 
-  const dateFormat = new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium', timeZone: 'UTC' });
-  const dateLabel = value => {
-    const date = new Date(value + 'T00:00:00Z');
-    return value && Number.isFinite(date.getTime())
-      ? `<time datetime="${html(value)}">${dateFormat.format(date)}</time>` : 'Datum offen';
-  };
   const ordered = [...gigs].sort((a, b) => (a.date || '9999-99-99').localeCompare(b.date || '9999-99-99')
     || collator.compare(a.title, b.title));
   const groups = Object.entries(gigStatuses).filter(([status]) => !gigFilter || gigFilter === status)
@@ -1076,8 +1070,8 @@ function renderGigBoard() {
         <h2>${title} <span>${cards.length}</span></h2>
         ${cards.map(gig => `<article class="gig-card" data-gig-id="${html(gig.id)}">
           <h3>${html(gig.title)}</h3>
-          <p>${dateLabel(gig.date)}${gig.location ? ` · ${html(gig.location)}` : ''}</p>
-          ${gig.pollAcceptedDate === gig.date ? '<p class="poll-success">✓ Umfrage erfolgreich</p>' : ''}
+          <p>${html(gigDateRangeLabel(gig))}${gig.location ? ` · ${html(gig.location)}` : ''}</p>
+          ${gigPollAccepted(gig) ? '<p class="poll-success">✓ Umfrage erfolgreich</p>' : ''}
           ${gig.venueAddress ? `<p>${html(gig.venueAddress)}</p>` : ''}
           ${gig.notes ? `<p class="gig-notes">${html(gig.notes)}</p>` : ''}
           ${sandboxMode ? sandboxCalendarLabel(gig) : ''}
@@ -1174,7 +1168,7 @@ function renderPoll(gigId) {
     return;
   }
   const organizer = areaAvailable('booking');
-  const header = `${opening}<div><h2>${html(gig.title)}</h2><p class="subtle">${html(pollDateLabel(gig.date))}</p></div>`;
+  const header = `${opening}<div><h2>${html(gig.title)}</h2><p class="subtle">${html(gigDateRangeLabel(gig))}</p></div>`;
   if (!poll) {
     app.innerHTML = `${header}${organizer && gig.status === 'inquiry'
       ? `<div class="actions">${button('Umfrage an Band erstellen', 'poll-create', busy ? 'disabled' : 'class="primary"')}</div>`
@@ -1183,36 +1177,47 @@ function renderPoll(gigId) {
   }
   const email = user.emailVerified ? user.email?.toLowerCase() : undefined;
   const canVote = email && Object.hasOwn(poll.participants, email);
-  const changedDate = poll.date !== gig.date;
+  const changedDate = !sameGigDates(poll, gig);
   const open = gig.status === 'inquiry' && !poll.completedAt && !changedDate;
   const link = new URL(`#umfrage?gig=${encodeURIComponent(gigId)}`, location.href).href;
-  const invitation = pollShareText({ title: gig.title, date: poll.date }, link);
+  const invitation = pollShareText({ ...poll, title: gig.title }, link);
   const reminder = open && organizer ? pollReminderText({ ...poll, title: gig.title }, link) : '';
   function sharePoll(text, label, previewLabel) {
     return sandboxMode
       ? `<details class="sandbox-share-preview"><summary>${html(previewLabel)}</summary><p>${html(text)}</p></details>`
       : `<a class="mobile-finish" href="https://wa.me/?text=${html(encodeURIComponent(text))}" target="_blank" rel="noopener noreferrer">${html(label)}</a>`;
   }
-  const rows = Object.entries(poll.participants).sort((a, b) => collator.compare(a[1], b[1])).map(([voter, name]) => {
-    const vote = poll.votes[voter];
-    const replacement = poll.replacements[voter];
-    const status = vote === 'yes' ? 'Zugesagt' : replacement ? `Vertretung: ${replacement}` : vote === 'no' ? 'Abgesagt' : 'Offen';
-    return `<li data-voter="${html(voter)}"><div><strong>${html(name)}</strong><p>${html(status)}</p>
-      ${organizer && vote === 'no' && reasons?.[voter] ? `<p class="subtle">${html(reasons[voter])}</p>` : ''}</div>
-      ${open && organizer && vote !== 'yes' ? button(replacement ? 'Vertretung ändern' : 'Vertretung eintragen', 'poll-replacement', `aria-label="Vertretung für ${html(name)}"`) : ''}</li>`;
+  const participants = Object.entries(poll.participants).sort((a, b) => collator.compare(a[1], b[1]));
+  const days = pollDays(poll);
+  const total = participants.length * days.length;
+  const sections = days.map(day => {
+    const rows = participants.map(([voter, name]) => {
+      const slot = pollSlot(poll, voter, day);
+      const vote = poll.votes[slot];
+      const replacement = poll.replacements[slot];
+      const status = vote === 'yes' ? 'Zugesagt' : replacement ? `Vertretung: ${replacement}` : vote === 'no' ? 'Abgesagt' : 'Offen';
+      return `<li data-voter="${html(voter)}"><div><strong>${html(name)}</strong><p>${html(status)}</p>
+        ${organizer && vote && reasons?.[slot] ? `<p class="subtle poll-comment">${html(reasons[slot])}</p>` : ''}</div>
+        ${open && organizer && vote !== 'yes' ? button(replacement ? 'Vertretung ändern' : 'Vertretung eintragen', 'poll-replacement', `aria-label="Vertretung für ${html(name)}"`) : ''}</li>`;
+    }).join('');
+    return `<section data-poll-day="${html(day)}">
+      ${days.length > 1 ? `<h3>${html(pollDateLabel(day))}</h3>` : ''}
+      ${open && canVote ? button(poll.votes[pollSlot(poll, email, day)] ? 'Stimme ändern' : 'Abstimmen', 'poll-vote', 'class="primary"') : ''}
+      <ul class="poll-participants">${rows}</ul></section>`;
   }).join('');
-  const result = changedDate ? `Termin geändert. Diese Umfrage galt für ${pollDateLabel(poll.date)}.`
+  const result = changedDate ? `Termin geändert. Diese Umfrage galt für ${gigDateRangeLabel(poll)}.`
     : poll.completedAt ? '✓ Umfrage erfolgreich' : !open ? 'Die Umfrage ist geschlossen.'
-      : `${Object.keys(poll.participants).length - poll.pending.length} von ${Object.keys(poll.participants).length} Plätzen besetzt`;
+      : `${total - poll.pending.length} von ${total} Plätzen besetzt`;
   app.innerHTML = `${header}<section class="gig-detail-panel" aria-label="Abstimmung">
     <p class="${poll.completedAt && !changedDate ? 'poll-success' : ''}" role="status">${html(result)}</p>
+    ${poll.comment ? `<p class="poll-comment"><strong>Hinweis der Gigplanung</strong><br>${html(poll.comment)}</p>` : ''}
     <div class="actions">
-      ${open && canVote ? button(poll.votes[email] ? 'Stimme ändern' : 'Abstimmen', 'poll-vote', 'class="primary"') : ''}
+      ${organizer && !changedDate ? button('Hinweis bearbeiten', 'poll-comment') : ''}
       ${open && organizer ? sharePoll(invitation, 'In WhatsApp teilen', 'WhatsApp-Vorschau') : ''}
       ${reminder ? sharePoll(reminder, 'Erinnerung per WhatsApp teilen', 'Erinnerungsvorschau') : ''}
       ${changedDate && organizer && gig.status === 'inquiry' ? button('Umfrage für neues Datum starten', 'poll-create', busy ? 'disabled' : '') : ''}
-    </div><ul class="poll-participants">${rows}</ul>
-    ${organizer && Object.values(poll.votes).includes('no') && !reasons ? button('Absagegründe anzeigen', 'poll-reasons') : ''}
+    </div>${sections}
+    ${organizer && Object.keys(poll.votes).length && !reasons ? button('Stimmkommentare anzeigen', 'poll-reasons') : ''}
     </section></section>`;
 }
 
@@ -1233,10 +1238,10 @@ async function startGigPoll() {
   }
 }
 
-async function submitGigPoll(view, email, action, value, reason) {
+async function submitGigPoll(view, email, action, value, reason, day) {
   if (pollView !== view) return false;
   try {
-    const result = await cloud.updateGigPoll(view.id, email, action, value, reason);
+    const result = await cloud.updateGigPoll(view.id, email, action, value, reason, day);
     if (result === 'calendar-busy') throw new Error('Der Kalenderabgleich läuft. Bitte versuche es danach erneut.');
     if (result !== true) throw new Error('Die Umfrage ist inzwischen geschlossen oder der Termin wurde geändert.');
     view.reasons = undefined;
@@ -1246,32 +1251,43 @@ async function submitGigPoll(view, email, action, value, reason) {
   }
 }
 
-async function editPollVote() {
+async function editPollVote(day) {
   const view = pollView;
   const email = user.email?.toLowerCase();
   if (!view?.poll || !email || !Object.hasOwn(view.poll.participants, email)) return;
-  const current = view.poll.votes[email];
+  const current = view.poll.votes[pollSlot(view.poll, email, day)];
   let reason = '';
-  try { if (current === 'no') reason = await cloud.readPollReason(view.id, email); }
-  catch { message('Der bisherige Absagegrund konnte nicht geladen werden.'); return; }
+  try { if (current) reason = await cloud.readPollReason(view.id, view.poll, email, day); }
+  catch { message('Der bisherige Kommentar konnte nicht geladen werden.'); return; }
   if (pollView !== view) return;
-  const element = form('Verfügbarkeit abstimmen', `<fieldset><legend>Kannst du beim Gig mitspielen?</legend>
+  form('Verfügbarkeit abstimmen', `<fieldset><legend>Kannst du ${day ? `am ${html(pollDateLabel(day))}` : 'beim Gig'} mitspielen?</legend>
     <label class="checkbox"><input type="radio" name="vote" value="yes" required${current === 'yes' ? ' checked' : ''}> Ja, ich kann</label>
     <label class="checkbox"><input type="radio" name="vote" value="no" required${current === 'no' ? ' checked' : ''}> Nein, ich kann nicht</label></fieldset>
-    <label id="poll-reason"${current === 'no' ? '' : ' hidden'}>Kurze Begründung (optional)<textarea name="reason" maxlength="400" rows="3">${html(reason)}</textarea>
-    <small>Der Grund ist für dich und die Gigplanung sichtbar.</small></label>`, values =>
-    submitGigPoll(view, email, 'vote', values.get('vote'), values.get('reason')?.trim() ?? ''));
-  element.addEventListener('change', () => { element.querySelector('#poll-reason').hidden = element.elements.vote.value !== 'no'; });
+    <label>Kommentar zur Stimme (optional)<textarea name="reason" maxlength="400" rows="3">${html(reason)}</textarea>
+    <small>Der Kommentar ist für dich und die Gigplanung sichtbar.</small></label>`, values =>
+    submitGigPoll(view, email, 'vote', values.get('vote'), values.get('reason')?.trim() ?? '', day));
   dialog.dataset.area = 'gigs';
 }
 
-function editPollReplacement(email) {
+function editPollReplacement(email, day) {
   const view = pollView;
   if (!view?.poll || !areaAvailable('booking') || !Object.hasOwn(view.poll.participants, email)) return;
-  form('Vertretung eintragen', `<p>${html(view.poll.participants[email])}</p>
-    <label>Name der Vertretung<input name="name" maxlength="120" value="${html(view.poll.replacements[email] ?? '')}"></label>
+  form('Vertretung eintragen', `<p>${html(view.poll.participants[email])}${day ? ` · ${html(pollDateLabel(day))}` : ''}</p>
+    <label>Name der Vertretung<input name="name" maxlength="120" value="${html(view.poll.replacements[pollSlot(view.poll, email, day)] ?? '')}"></label>
     <p class="subtle">Lass den Namen leer, um die Vertretung zu entfernen.</p>`,
-  values => submitGigPoll(view, email, 'replacement', values.get('name')));
+  values => submitGigPoll(view, email, 'replacement', values.get('name'), '', day));
+  dialog.dataset.area = 'gigs';
+}
+
+function editPollComment() {
+  const view = pollView;
+  if (!view?.poll || !areaAvailable('booking')) return;
+  form('Hinweis der Gigplanung', `<label>Hinweis an alle Teilnehmenden
+    <textarea name="comment" maxlength="1000" rows="4">${html(view.poll.comment ?? '')}</textarea></label>`, async values => {
+    if (view !== pollView) return false;
+    try { await cloud.savePollComment(view.id, values.get('comment').trim()); }
+    catch { throw new Error('Der Hinweis konnte nicht gespeichert werden.'); }
+  });
   dialog.dataset.area = 'gigs';
 }
 
@@ -1279,7 +1295,7 @@ async function showPollReasons() {
   const view = pollView;
   if (!view || !areaAvailable('booking')) return;
   try {
-    view.reasons = await cloud.readPollReasons(view.id);
+    view.reasons = await cloud.readPollReasons(view.id, view.poll);
     if (pollView === view) renderPoll(view.id);
   } catch { message('Die Absagegründe konnten nicht geladen werden.'); }
 }
@@ -1320,7 +1336,7 @@ function renderGigChecklist(gig, details) {
   return `<section class="gig-detail-panel" aria-labelledby="gig-checklist-title">
     <div class="panel-heading"><h2 id="gig-checklist-title">Checkliste · ${html(gigStatuses[current.status])}</h2>
       <p class="subtle">${openCount(current.tasks)} offen</p></div>
-    ${gig.status !== 'inquiry' && typeof gig.pollAcceptedDate === 'string' && gig.pollAcceptedDate === gig.date
+    ${gig.status !== 'inquiry' && gigPollAccepted(gig)
       ? '<p class="poll-success">✓ Umfrage erfolgreich</p>' : ''}
     ${current.tasks.length ? list(current.tasks) : '<p>Für diesen Status sind keine Aufgaben vorgesehen.</p>'}
     ${previous.length ? `<details id="gig-previous-tasks"${previousGigTasksOpen ? ' open' : ''}>
@@ -1377,7 +1393,7 @@ function renderPlanningGig(gig) {
     } else planningData = localPlanning(gig.id);
   }
   const details = planningData?.details ?? {};
-  const date = gig.date ? new Date(gig.date + 'T00:00:00Z').toLocaleDateString('de-DE', { timeZone: 'UTC' }) : 'Offen';
+  const date = gigDateRangeLabel(gig);
   const history = [...(planningData?.history ?? [])].sort((a, b) => b.createdAt - a.createdAt);
   const historyTitle = { status: 'Statusänderung', gig: 'Gig-Daten geändert', note: 'Textnotiz', dictated: 'Sprachnotiz', details: 'Grunddaten geändert', task: 'Checkliste geändert' };
   const detailValue = value => html(value || '–');
@@ -1763,7 +1779,8 @@ function editGig(existing) {
   const gigId = existing?.id ?? id();
   form(existing ? 'Gig bearbeiten' : 'Neue Gig-Anfrage', `
     <label>Name<input name="title" maxlength="120" required value="${html(existing?.title ?? '')}"></label>
-    <label>Datum (optional)<input name="date" type="date" min="1000-01-01" max="9999-12-31" value="${html(existing?.date ?? '')}"></label>
+    <label>Beginn (optional)<input name="date" type="date" min="1000-01-01" max="9999-12-31" value="${html(existing?.date ?? '')}"></label>
+    <label>Ende bei mehrtägigen Gigs (optional)<input name="endDate" type="date" min="1000-01-01" max="9999-12-31" value="${html(existing?.endDate ?? '')}"></label>
     <label>Veranstaltungsort (optional)<input name="location" maxlength="160" value="${html(existing?.location ?? '')}"></label>
     <label>Auftrittsadresse (optional)<textarea name="venueAddress" maxlength="400" rows="2">${html(existing?.venueAddress ?? '')}</textarea></label>
     ${existing ? `<label>Status<select name="status">${Object.entries(gigStatuses).map(([status, title]) =>
@@ -1771,6 +1788,7 @@ function editGig(existing) {
     <label>Bandinterne Notizen (optional)<textarea name="notes" maxlength="2000" rows="4">${html(existing?.notes ?? '')}</textarea></label>`, async values => {
     const { gig, error } = prepareGig(Object.fromEntries(values), existing);
     if (error === 'date') throw new Error('Bitte gib ein gültiges Datum ein.');
+    if (error === 'date-range') throw new Error('Für ein Enddatum brauchst du einen Beginn. Das Ende darf frühestens am Tag des Beginns liegen.');
     if (error) throw new Error('Bitte prüfe Name, Status und Länge der Angaben.');
     const expectedRevision = existing?.revision ?? 0;
     if (hosted && (account !== user || accessState !== 'ready')) return false;
@@ -2210,8 +2228,10 @@ app.addEventListener('click', event => {
     }
     case 'poll-participants': void editPollParticipants(); break;
     case 'poll-create': void startGigPoll(); break;
-    case 'poll-vote': void editPollVote(); break;
-    case 'poll-replacement': editPollReplacement(control.closest('[data-voter]')?.dataset.voter); break;
+    case 'poll-vote': void editPollVote(control.closest('[data-poll-day]')?.dataset.pollDay); break;
+    case 'poll-replacement': editPollReplacement(control.closest('[data-voter]')?.dataset.voter,
+      control.closest('[data-poll-day]')?.dataset.pollDay); break;
+    case 'poll-comment': editPollComment(); break;
     case 'poll-reasons': void showPollReasons(); break;
     case 'gig-edit': {
       const gig = gigs?.find(item => item.id === control.closest('[data-gig-id]')?.dataset.gigId);
