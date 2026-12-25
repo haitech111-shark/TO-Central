@@ -3,6 +3,7 @@ import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overv
 import { makeOverviewPdf } from './overview-pdf.mjs';
 import { changeGigChecklist, gigChecklist, gigPollAccepted, gigStatuses, prepareGig, preparePlanning, planningFields, statusHistory, nextGigAction } from './gigs.mjs';
 import { defaultGigTaxRates, gigAmounts } from './gig-finances.mjs';
+import { gigPlayDays, gigPlayTimeLabels } from './gig-play-times.mjs';
 import { calendarTarget, needsCalendarSync, removeGigCalendarEvents, syncCalendarEvent } from './gig-calendar.mjs';
 import { googleCalendar } from './google-calendar.mjs';
 import { areaNames, defaultAccess, canAccessArea } from './access.mjs';
@@ -1095,6 +1096,7 @@ function renderGigBoard() {
           <p>${html(gigDateRangeLabel(gig))}${gig.location ? ` · ${html(gig.location)}` : ''}</p>
           ${gigPollAccepted(gig) ? '<p class="poll-success">✓ Umfrage erfolgreich</p>' : ''}
           ${gig.venueAddress ? `<p>${html(gig.venueAddress)}</p>` : ''}
+          ${gigPlayTimeLabels(gig).map(label => `<p class="gig-play-time">${html(label)}</p>`).join('')}
           ${gig.notes ? `<p class="gig-notes">${html(gig.notes)}</p>` : ''}
           ${sandboxMode ? sandboxCalendarLabel(gig) : ''}
           ${hosted && calendarConfig && needsCalendarSync(gig) ? '<p>Kalenderabgleich ausstehend</p>' : ''}
@@ -1435,6 +1437,7 @@ function renderPlanningGig(gig) {
     ${hosted && calendarConfig && needsCalendarSync(gig) ? button('Kalender abgleichen', 'gig-calendar-sync', calendarSyncs.has(gig.id) || calendarConnecting ? 'disabled' : '') : ''}
     <section class="gig-detail-panel"><h2>Grunddaten</h2><dl class="gig-detail-grid">
       <div><dt>Datum</dt><dd>${html(date)}</dd></div><div><dt>Veranstaltungsort</dt><dd>${detailValue(gig.location)}</dd></div>
+      <div><dt>Spielzeiten</dt><dd>${gigPlayTimeLabels(gig).map(label => `<span>${html(label)}</span>`).join('<br>') || '–'}</dd></div>
       <div><dt>Auftrittsadresse</dt><dd>${detailValue(gig.venueAddress)}</dd></div>
       ${Object.entries(planningFields).filter(([field]) => !['price', 'nextAction'].includes(field)).map(([field, label]) =>
         `<div><dt>${label}</dt><dd>${detailValue(details[field])}</dd></div>`).join('')}
@@ -1818,18 +1821,28 @@ async function syncGig(gigId) {
 function editGig(existing) {
   const account = user;
   const gigId = existing?.id ?? id();
-  form(existing ? 'Gig bearbeiten' : 'Neue Gig-Anfrage', `
+  const draftTimes = new Map(Object.entries(existing?.playTimes ?? {}).filter(([, value]) => typeof value === 'string')
+    .map(([day, value]) => [day, value.split('/')]));
+  const element = form(existing ? 'Gig bearbeiten' : 'Neue Gig-Anfrage', `
     <label>Name<input name="title" maxlength="120" required value="${html(existing?.title ?? '')}"></label>
     <label>Beginn (optional)<input name="date" type="date" min="1000-01-01" max="9999-12-31" value="${html(existing?.date ?? '')}"></label>
     <label>Ende bei mehrtägigen Gigs (optional)<input name="endDate" type="date" min="1000-01-01" max="9999-12-31" value="${html(existing?.endDate ?? '')}"></label>
+    <fieldset><legend>Spielzeiten (optional)</legend><div data-play-times></div></fieldset>
     <label>Veranstaltungsort (optional)<input name="location" maxlength="160" value="${html(existing?.location ?? '')}"></label>
     <label>Auftrittsadresse (optional)<textarea name="venueAddress" maxlength="400" rows="2">${html(existing?.venueAddress ?? '')}</textarea></label>
     ${existing ? `<label>Status<select name="status">${Object.entries(gigStatuses).map(([status, title]) =>
       `<option value="${status}"${status === existing.status ? ' selected' : ''}>${title}</option>`).join('')}</select></label>` : ''}
     <label>Bandinterne Notizen (optional)<textarea name="notes" maxlength="2000" rows="4">${html(existing?.notes ?? '')}</textarea></label>`, async values => {
-    const { gig, error } = prepareGig(Object.fromEntries(values), existing);
+    const playTimes = {};
+    for (const day of gigPlayDays(values.get('date'), values.get('endDate'))) {
+      const start = values.get(`play-start-${day}`);
+      const end = values.get(`play-end-${day}`);
+      if (start || end) playTimes[day] = `${start}/${end}`;
+    }
+    const { gig, error } = prepareGig({ ...Object.fromEntries(values), playTimes }, existing);
     if (error === 'date') throw new Error('Bitte gib ein gültiges Datum ein.');
     if (error === 'date-range') throw new Error('Für ein Enddatum brauchst du einen Beginn. Das Ende darf frühestens am Tag des Beginns liegen.');
+    if (error === 'play-times') throw new Error('Gib für jede Spielzeit sowohl Beginn als auch Ende an.');
     if (error) throw new Error('Bitte prüfe Name, Status und Länge der Angaben.');
     const expectedRevision = existing?.revision ?? 0;
     if (hosted && (account !== user || accessState !== 'ready')) return false;
@@ -1870,6 +1883,25 @@ function editGig(existing) {
       void syncGig(gigId);
     }
   });
+  const schedule = element.querySelector('[data-play-times]');
+  function renderPlayTimes() {
+    for (const row of schedule.querySelectorAll('[data-play-day]')) {
+      draftTimes.set(row.dataset.playDay, [...row.querySelectorAll('input')].map(input => input.value));
+    }
+    const days = gigPlayDays(element.elements.date.value, element.elements.endDate.value);
+    schedule.innerHTML = days.length ? days.map((day, index) => {
+      const [start = '', end = ''] = draftTimes.get(day) ?? [];
+      return `<div class="gig-play-fields" data-play-day="${day}">
+        <strong>Tag ${index + 1} · ${html(pollDateLabel(day))}</strong>
+        <label>Von<input type="time" name="play-start-${day}" value="${html(start)}"></label>
+        <label>Bis<input type="time" name="play-end-${day}" value="${html(end)}"></label>
+      </div>`;
+    }).join('') + '<small>Liegt das Ende vor dem Beginn, endet die Spielzeit am Folgetag.</small>'
+      : '<p class="subtle">Wähle ein Auftrittsdatum oder einen Zeitraum von bis zu 366 Tagen.</p>';
+  }
+  element.elements.date.addEventListener('change', renderPlayTimes);
+  element.elements.endDate.addEventListener('change', renderPlayTimes);
+  renderPlayTimes();
   dialog.dataset.area = 'gigs';
 }
 

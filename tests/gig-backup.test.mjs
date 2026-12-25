@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createGigBackup, readGigBackup } from '../public/gig-backup.mjs';
 
-const gig = { id: 'existing-gig', title: 'Stadtfest', date: '2027-06-21', location: 'Marktplatz', venueAddress: '', notes: '', status: 'confirmed',
+const gig = { id: 'existing-gig', title: 'Stadtfest', date: '2027-06-21', playTimes: { '2027-06-21': '19:30/02:00' }, location: 'Marktplatz', venueAddress: '', notes: '', status: 'confirmed',
   revision: 45, calendarSyncedRevision: 44, historyVersion: 'old-version' };
 const note = { type: 'dictated', createdAt: 1760000000000, author: 'original-user', authorName: 'Band-Orga', text: 'Bitte zurückrufen.' };
 
@@ -12,6 +12,7 @@ test('gig backup preserves private details and history but excludes live synchro
   const [restored] = readGigBackup(JSON.parse(JSON.stringify(createGigBackup([record]))));
   assert.equal(restored.gig.status, gig.status);
   assert.equal(restored.gig.id, gig.id);
+  assert.deepEqual(restored.gig.playTimes, gig.playTimes);
   assert.equal(restored.details.price, '1.500 €');
   assert.equal(restored.details.billingAddress, 'Rechnungsadresse');
   assert.deepEqual(restored.history, [note]);

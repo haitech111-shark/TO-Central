@@ -1,4 +1,5 @@
 import { defaultGigTaxRates, euroCents, validGigTaxRate } from './gig-finances.mjs';
+import { gigPlayTimeLabels, validGigPlayTimes } from './gig-play-times.mjs';
 
 export const gigStatuses = Object.freeze({
   inquiry: 'Anfrage',
@@ -17,7 +18,7 @@ function validGigDate(date) {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
 }
 
-export function prepareGig({ title, date, endDate, location, notes, status, venueAddress }, existing) {
+export function prepareGig({ title, date, endDate, location, notes, status, venueAddress, playTimes }, existing) {
   const gig = {
     title: title.trim(),
     date: date.trim(),
@@ -36,6 +37,10 @@ export function prepareGig({ title, date, endDate, location, notes, status, venu
   // Keep the original data shape for single-day gigs. An empty field clears an old range.
   if (lastDay && lastDay !== gig.date) gig.endDate = lastDay;
   else if (existing?.endDate) gig.endDate = '';
+  if (playTimes !== undefined) {
+    if (!validGigPlayTimes(playTimes, gig.date, gig.endDate)) return { error: 'play-times' };
+    if (Object.keys(playTimes).length || existing?.playTimes) gig.playTimes = playTimes;
+  }
   if (!Object.hasOwn(gigStatuses, gig.status)) return { error: 'status' };
   return { gig };
 }
@@ -81,6 +86,9 @@ export function statusHistory(gig, existing) {
     for (const [field, label] of Object.entries(labels)) {
       if ((existing[field] ?? '') !== (gig[field] ?? '')) changes.push(`${label}: ${existing[field] || '–'} → ${gig[field] || '–'}`);
     }
+    const previousTimes = gigPlayTimeLabels(existing).join(', ');
+    const nextTimes = gigPlayTimeLabels(gig).join(', ');
+    if (previousTimes !== nextTimes) changes.push(`Spielzeiten: ${previousTimes || '–'} → ${nextTimes || '–'}`);
   }
   if (existing?.status === gig.status && !changes.length) return undefined;
   return { type: existing?.status === gig.status ? 'gig' : 'status', previousStatus: existing?.status ?? '',

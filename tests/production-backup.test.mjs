@@ -9,7 +9,7 @@ test('production backups round-trip private gig history and open and completed p
         gemaEntries: [{ title: 'First track', artist: 'First artist' }, { title: 'Second track', artist: 'Second artist' }] }],
     }) }],
     ['rehearsalPolls/probe', { title: 'Probe', dates: ['2027-01-30'], votes: { alice: ['2027-01-30'] } }],
-    ['gigs/summer', { title: 'Summer festival' }],
+    ['gigs/summer', { title: 'Summer festival', date: '2027-07-31', playTimes: { '2027-07-31': '19:30/02:00' } }],
     ['gigPlanning/summer', { price: '1200 EUR', technologyNet: '320,00', priceTaxRate: 7.5, technologyTaxRate: 19, systemInPlace: true }],
     ['gigPlanning/summer/history/one', { createdAt: 1700000000000, text: 'Private note' }],
     ['gigPolls/summer', { completedAt: null, createdAt: 1700000000000 }],

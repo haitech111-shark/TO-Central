@@ -431,6 +431,8 @@ export async function connectPlan({ sandbox = false } = {}) {
         if (current?.revision !== initial.data()?.revision) return 'changed';
         const details = (await transaction.get(planningRef(id))).data();
         const restored = { ...gig, revision: (current?.revision ?? 0) + 1, historyVersion: version };
+        if (current?.endDate && restored.endDate === undefined) restored.endDate = '';
+        if (current?.playTimes && restored.playTimes === undefined) restored.playTimes = {};
         if (current) transaction.update(reference, restored);
         else transaction.set(reference, restored);
         transaction.set(planningRef(id), { ...record.details, revision: (details?.revision ?? 0) + 1 });

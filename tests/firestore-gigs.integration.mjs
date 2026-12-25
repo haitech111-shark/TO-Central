@@ -362,7 +362,8 @@ for (const scope of ['', `sandboxData/${newGeneration}/`]) {
   await request('PATCH', scope + 'gigSettings/pollParticipants', admin, { participants: dailyParticipants }, 200);
   const event = { ...gig, date: '2027-06-21', endDate: '2027-06-23' };
   const gigName = prefix + '/' + scope + 'gigs/multi';
-  await request('PATCH', scope + 'gigs/multi', member, event, 200);
+  await request('PATCH', scope + 'gigs/multi', member, { ...event, playTimes: ['19:30/02:00'] }, 403);
+  await request('PATCH', scope + 'gigs/multi', member, { ...event, playTimes: { '2027-06-21': '19:30/02:00' } }, 200);
   await request('PATCH', scope + 'gigs/multi', member, { ...event, endDate: '2027-06-20', revision: 2 }, 403);
   const pollPath = scope + 'gigPolls/multi';
   const pollName = prefix + '/' + pollPath;

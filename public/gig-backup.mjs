@@ -34,9 +34,9 @@ export function readGigBackup(value) {
       throw new Error('Invalid gig backup entry.');
     }
     ids.add(source.id);
-    const { id, title, notes, date, endDate = '', location, status, venueAddress = '' } = source;
+    const { id, title, notes, date, endDate = '', location, status, venueAddress = '', playTimes } = source;
     if (![title, notes, date, endDate, location, venueAddress].every(field => typeof field === 'string')) throw new Error('Invalid gig fields.');
-    const validated = prepareGig({ title, notes, date, endDate, location, status, venueAddress }, { revision: 0 });
+    const validated = prepareGig({ title, notes, date, endDate, location, status, venueAddress, playTimes }, { revision: 0 });
     if (validated.error) throw new Error('Invalid gig fields.');
     const details = Object.fromEntries(Object.keys(planningFields).map(field => {
       const fieldValue = record.details[field] ?? '';

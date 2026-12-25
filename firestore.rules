@@ -266,7 +266,7 @@ service cloud.firestore {
         return /databases/$(database)/documents/gigDeletion/$(id);
       }
       function gigFields() {
-        return ['title', 'date', 'endDate', 'location', 'venueAddress', 'notes', 'status', 'revision'];
+        return ['title', 'date', 'endDate', 'playTimes', 'location', 'venueAddress', 'notes', 'status', 'revision'];
       }
 
       function validGig() {
@@ -275,6 +275,8 @@ service cloud.firestore {
           && gig.date is string && (gig.date == '' || gig.date.matches('[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}'))
           && gig.get('endDate', '') is string && (gig.get('endDate', '') == ''
             || (gig.date != '' && gig.endDate.matches('[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}') && gig.endDate > gig.date))
+          && gig.get('playTimes', {}) is map && gig.get('playTimes', {}).size() <= 366
+          && (gig.date != '' || gig.get('playTimes', {}).size() == 0)
           && gig.location is string && gig.location.size() <= 160
           && gig.get('venueAddress', '') is string && gig.get('venueAddress', '').size() <= 400
           && gig.notes is string && gig.notes.size() <= 2000
@@ -735,7 +737,7 @@ service cloud.firestore {
           return /databases/$(database)/documents/sandboxData/$(generation)/gigDeletion/$(id);
         }
         function gigFields() {
-          return ['title', 'date', 'endDate', 'location', 'venueAddress', 'notes', 'status', 'revision'];
+          return ['title', 'date', 'endDate', 'playTimes', 'location', 'venueAddress', 'notes', 'status', 'revision'];
         }
 
         function validGig() {
@@ -744,6 +746,8 @@ service cloud.firestore {
             && gig.date is string && (gig.date == '' || gig.date.matches('[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}'))
             && gig.get('endDate', '') is string && (gig.get('endDate', '') == ''
               || (gig.date != '' && gig.endDate.matches('[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}') && gig.endDate > gig.date))
+            && gig.get('playTimes', {}) is map && gig.get('playTimes', {}).size() <= 366
+            && (gig.date != '' || gig.get('playTimes', {}).size() == 0)
             && gig.location is string && gig.location.size() <= 160
             && gig.get('venueAddress', '') is string && gig.get('venueAddress', '').size() <= 400
             && gig.notes is string && gig.notes.size() <= 2000

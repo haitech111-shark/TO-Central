@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { changeGigChecklist, gigChecklist, prepareGig, preparePlanning, statusHistory } from '../public/gigs.mjs';
 import { euroCents, gigAmounts } from '../public/gig-finances.mjs';
+import { gigPlayTimeLabels } from '../public/gig-play-times.mjs';
 
 const fields = { title: ' Stadtfest ', date: '', location: ' Marktplatz ', notes: ' Rückruf ', status: 'completed' };
 
@@ -26,6 +27,17 @@ test('a gig accepts an inclusive end date and rejects inverted or incomplete ran
   assert.equal(prepareGig({ ...fields, date: '2027-12-31', endDate: '2027-12-30' }).error, 'date-range');
   assert.equal(prepareGig({ ...fields, endDate: '2028-01-02' }).error, 'date-range');
   assert.equal(prepareGig({ ...fields, status: 'inquiry', endDate: '' }, gig).gig.endDate, '');
+});
+
+test('play times belong to their gig days and can end after midnight', () => {
+  const date = '2027-07-31';
+  const endDate = '2027-08-01';
+  const playTimes = { [date]: '19:30/02:00', [endDate]: '21:30/03:00' };
+  const { gig } = prepareGig({ ...fields, date, endDate, playTimes });
+  assert.deepEqual(gigPlayTimeLabels(gig), ['Tag 1: 19:30 bis 02:00 Uhr', 'Tag 2: 21:30 bis 03:00 Uhr']);
+  assert.equal(prepareGig({ ...fields, date, playTimes }).error, 'play-times');
+  assert.equal(prepareGig({ ...fields, date, playTimes: { [date]: '19:30/' } }).error, 'play-times');
+  assert.deepEqual(prepareGig({ ...fields, date, playTimes: {}, status: gig.status }, gig).gig.playTimes, {});
 });
 
 test('invalid dates, empty titles, oversized notes and unknown statuses are rejected', () => {
