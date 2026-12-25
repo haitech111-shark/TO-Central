@@ -2,7 +2,7 @@ import { readPlan } from './planner.mjs';
 
 const format = 'to-central-production';
 export const backupTimestampFields = ['createdAt', 'completedAt', 'pollCreatedAt'];
-const validPath = /^(plans\/band|gigSettings\/(calendars|pollParticipants)|(gigs|gigPlanning|gigPolls)\/[^/]+|gigPlanning\/[^/]+\/history\/[^/]+|gigPolls\/[^/]+\/reasons\/[^/]+)$/;
+const validPath = /^(plans\/band|gigSettings\/(calendars|pollParticipants)|(gigs|gigPlanning|gigPolls|rehearsalPolls)\/[^/]+|gigPlanning\/[^/]+\/history\/[^/]+|gigPolls\/[^/]+\/reasons\/[^/]+)$/;
 
 export function readProductionBackup(value) {
   if (value?.format !== format || value.version !== 1 || !Array.isArray(value.documents)) {

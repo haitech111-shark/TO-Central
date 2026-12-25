@@ -7,6 +7,7 @@ import { googleCalendar } from './google-calendar.mjs';
 import { areaNames, defaultAccess, canAccessArea } from './access.mjs';
 import { createGigBackup, readGigBackup } from './gig-backup.mjs';
 import { createBackupsView } from './backups-view.mjs';
+import { createRehearsalView } from './rehearsal-view.mjs';
 import { gigDateRangeLabel, pollDateLabel, pollDays, pollReminderText, pollShareText, pollSlot, sameGigDates } from './gig-poll.mjs';
 import { sandboxGig, sandboxHistory, sandboxPlanning } from './sandbox.mjs';
 
@@ -500,6 +501,7 @@ function openSandboxRefresh() {
 }
 
 let backupsView;
+let rehearsalView;
 
 function render() {
   const mobile = plannerMode() === 'mobile';
@@ -509,6 +511,8 @@ function render() {
   bottomNav.hidden = true;
   document.querySelector('.brand').href = mobile ? '#home' : '#planer';
   if (hosted && accessState !== 'ready') {
+    rehearsalView?.close();
+    rehearsalView = undefined;
     backupsView = undefined;
     document.querySelector('#navigation').replaceChildren();
     renderAccess();
@@ -530,10 +534,15 @@ function render() {
     areaAvailable(page)));
   if (!sandboxMode && memberAdmin) visiblePages.mitglieder = 'Mitglieder verwalten';
   if (hosted && !sandboxMode && memberAdmin) visiblePages.backups = 'Backups';
+  if (hosted && !areaAvailable('booking')) visiblePages.umfragen = 'Umfragen';
   const fallback = areaAvailable('planer') ? 'planer' : Object.keys(visiblePages)[0];
-  const page = route === 'umfrage' ? 'umfrage' : mobile && (route === 'home' || !route) ? 'home'
+  const page = route === 'umfrage' || (hosted && route === 'umfragen') ? route : mobile && (route === 'home' || !route) ? 'home'
     : Object.hasOwn(visiblePages, route) ? route : fallback;
   currentPage = page;
+  if (page !== 'umfragen' && rehearsalView) {
+    rehearsalView.close();
+    rehearsalView = undefined;
+  }
   if (page !== 'booking' || mobileRoute.get('gig') !== planningGigId) stopPlanning();
   const collections = plan.collections ?? [];
   if (page === 'planer') {
@@ -547,6 +556,8 @@ function render() {
   nav.innerHTML = Object.entries(visiblePages).map(([key, title]) => {
     const current = key === page && key !== 'planer';
     const link = `<a href="#${key}" ${current ? 'aria-current="page"' : ''}>${title}</a>`;
+    if (key === 'booking' && hosted) return `<div class="nav-group">${link}<div class="collection-nav">
+      <a href="#umfragen" ${page === 'umfragen' ? 'aria-current="page"' : ''}>Umfragen</a></div></div>`;
     if (key !== 'planer') return link;
     return `<div class="nav-group">${link}<div class="collection-nav" role="group" aria-label="Set-Sammlungen">
       <a href="#planer" ${page === 'planer' && !selectedCollectionId ? 'aria-current="page"' : ''}>Alle Sets</a>
@@ -570,6 +581,15 @@ function render() {
     }
   }
   if (!page) { app.innerHTML = '<p>Für dieses Konto sind keine Bereiche freigegeben.</p>'; return; }
+  if (page === 'umfragen') {
+    const organizer = areaAvailable('booking');
+    if (rehearsalView?.account !== user || rehearsalView?.organizer !== organizer) {
+      rehearsalView?.close();
+      rehearsalView = createRehearsalView({ cloud, account: user, organizer, html });
+    }
+    rehearsalView.render(app, mobileRoute.get('probe'));
+    return;
+  }
   if (page === 'backups') {
     if (backupsView?.account !== user) backupsView = createBackupsView({ cloud, account: user, html });
     backupsView.render(app);
@@ -680,7 +700,7 @@ function render() {
 
 const mobileIcons = {
   home: '▦', planer: '☷', repertoire: '♫', leadsheets: '▤', gigs: '▣',
-  booking: '✉', technik: '⚙', promo: '◇', finanzen: '€', mitglieder: '◎', backups: '↓',
+  booking: '✉', technik: '⚙', promo: '◇', finanzen: '€', mitglieder: '◎', backups: '↓', umfragen: '✓',
 };
 
 function mobileRouteFor(view, setId, collectionId = selectedCollectionId) {
@@ -707,7 +727,7 @@ function renderMobileNavigation(nav, page, view) {
 }
 
 function renderMobileHome(visiblePages) {
-  const available = new Set(['planer', 'leadsheets', 'mitglieder', 'gigs', 'booking', 'backups']);
+  const available = new Set(['planer', 'leadsheets', 'mitglieder', 'gigs', 'booking', 'backups', 'umfragen']);
   app.innerHTML = `<div class="mobile-screen">
     <header class="mobile-title"><div><h1>Menü</h1></div></header>
     <div class="mobile-home-grid">
@@ -1045,7 +1065,7 @@ function renderGigBoard() {
   }
 
   const header = `<header class="mobile-title"><h1>${currentPage === 'booking' ? 'Gigplanung' : 'Gigs'}</h1>${gigs && !gigError
-    ? `<div class="actions">${currentPage === 'booking' ? button('Import / Sicherung', 'gig-backup') : ''}
+    ? `<div class="actions">${currentPage === 'booking' ? (hosted ? '<a href="#umfragen">Umfragen</a>' : '') + button('Import / Sicherung', 'gig-backup') : ''}
       ${button(plannerMode() === 'mobile' ? '+' : 'Neuer Gig', 'gig-new', 'class="primary gig-new" aria-label="Neuer Gig"')}</div>` : ''}</header>`;
   if (gigError || !gigs) {
     app.innerHTML = `${header}<p role="status">${gigError

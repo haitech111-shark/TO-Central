@@ -1,0 +1,201 @@
+import { monthRange, rehearsalDateResult, rehearsalDays } from './rehearsal-polls.mjs';
+import { gigDateRangeLabel, pollDateLabel } from './gig-poll.mjs';
+
+const weekdays = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
+const monthFormat = new Intl.DateTimeFormat('de-DE', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+
+export function createRehearsalView({ cloud, account, organizer, html }) {
+  const email = account.email?.toLowerCase();
+  let polls;
+  let gigPolls;
+  let gigPollError = false;
+  let status = '';
+  let target;
+  let route;
+  let draft;
+  let selectedVote;
+  let expectedVote;
+  let busy = false;
+  let failure = false;
+  const stop = cloud.watchRehearsalPolls(organizer, records => {
+    polls = records.sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis());
+    if (target) draw();
+  }, () => {
+    failure = true;
+    if (target) draw();
+  });
+  const stopGigs = organizer ? cloud.watchGigPollList(records => {
+    gigPolls = records.sort((a, b) => b.createdAt.toMillis() - a.createdAt.toMillis());
+    if (target && !route) draw();
+  }, () => {
+    gigPollError = true;
+    if (target && !route) draw();
+  }) : undefined;
+
+  function draw() {
+    if (route === 'neu' && organizer) drawEditor();
+    else if (route) drawPoll(polls?.find(poll => poll.id === route));
+    else drawList();
+  }
+
+  function page(title, body) {
+    target.innerHTML = `<section class="gig-workspace rehearsal-page">
+      ${route ? '<a href="#umfragen">‹ Umfragen</a>' : organizer ? '<a href="#booking">‹ Gigplanung</a>' : ''}
+      <header><div><h1>${html(title)}</h1></div></header>
+      <p role="status">${html(status)}</p>${body}</section>`;
+  }
+
+  function drawList() {
+    page('Umfragen', `${organizer ? '<a class="mobile-finish" href="#umfragen?probe=neu">Probenumfrage erstellen</a>' : ''}
+      <section class="gig-detail-panel"><h2>Probenumfragen</h2>
+      ${failure ? '<p>Die Umfragen konnten nicht geladen werden.</p>' : !polls ? '<p>Umfragen werden geladen …</p>'
+        : polls.length ? `<ul class="poll-participants">${polls.map(poll => `<li><div><a href="#umfragen?probe=${encodeURIComponent(poll.id)}">
+          ${html(poll.title)}</a><p>${html(pollDateLabel(poll.start))}–${html(pollDateLabel(poll.end))}</p></div>
+          <span>${Object.keys(poll.votes).length} von ${poll.voters.length} Antworten</span></li>`).join('')}</ul>`
+        : '<p>Es gibt noch keine Probenumfragen für dieses Konto.</p>'}
+      </section>${organizer ? `<section class="gig-detail-panel"><h2>Gig-Umfragen</h2>
+        ${gigPollError ? '<p>Gig-Umfragen konnten nicht geladen werden.</p>' : !gigPolls ? '<p>Gig-Umfragen werden geladen …</p>'
+          : gigPolls.length ? `<ul class="poll-participants">${gigPolls.map(poll => `<li><div>
+            <a href="#umfrage?gig=${encodeURIComponent(poll.id)}">${html(poll.title)}</a>
+            <p>${html(gigDateRangeLabel(poll))}</p></div></li>`).join('')}</ul>` : '<p>Es gibt noch keine Gig-Umfragen.</p>'}
+        </section>` : ''}`);
+  }
+
+  function refreshDays() {
+    const range = draft.mode === 'month' ? monthRange(draft.month) : draft;
+    draft.days = range ? rehearsalDays(range.start, range.end) : [];
+    draft.selected = new Set(draft.days.filter(day => day.defaultSelected).map(day => day.date));
+  }
+
+  function calendar() {
+    const months = new Map();
+    for (const day of draft.days) {
+      const month = day.date.slice(0, 7);
+      if (!months.has(month)) months.set(month, []);
+      months.get(month).push(day);
+    }
+    return [...months].map(([month, days]) => `<fieldset class="rehearsal-month">
+      <legend>${html(monthFormat.format(new Date(month + '-01T00:00:00Z')))}</legend>
+      <div class="rehearsal-calendar">${weekdays.map(day => `<span aria-hidden="true">${day}</span>`).join('')}
+      ${Array.from({ length: days[0].weekday }, () => '<span aria-hidden="true"></span>').join('')}
+      ${days.map(({ date }) => `<label class="rehearsal-day"><span>${Number(date.slice(-2))}</span>
+        <input type="checkbox" name="day" value="${date}" aria-label="${pollDateLabel(date)}"${draft.selected.has(date) ? ' checked' : ''}>
+        </label>`).join('')}</div></fieldset>`).join('');
+  }
+
+  function drawEditor() {
+    page('Probenumfrage erstellen', `<form class="gig-detail-panel">
+      <label>Titel<input name="title" maxlength="120" required value="${html(draft.title)}"></label>
+      <label>Zeitraum auswählen<select name="mode">
+        <option value="month"${draft.mode === 'month' ? ' selected' : ''}>Ganzer Monat</option>
+        <option value="range"${draft.mode === 'range' ? ' selected' : ''}>Eigener Zeitraum</option>
+      </select></label>
+      ${draft.mode === 'month' ? `<label>Monat<input name="month" type="month" placeholder="JJJJ-MM" required value="${html(draft.month)}"></label>`
+        : `<label>Von<input name="start" type="date" required value="${html(draft.start)}"></label>
+          <label>Bis<input name="end" type="date" required value="${html(draft.end)}"></label>`}
+      <p>Wähle die Tage aus, die ihr abfragen wollt. Montag bis Freitag sind vorausgewählt.</p>
+      ${calendar() || '<p>Wähle einen gültigen Zeitraum von höchstens 366 Tagen.</p>'}
+      <button class="primary" type="submit"${busy || !draft.days.length ? ' disabled' : ''}>Umfrage starten</button></form>`);
+    const form = target.querySelector('form');
+    form.elements.title.oninput = () => { draft.title = form.elements.title.value; };
+    form.onchange = event => {
+      const control = event.target;
+      if (control.name === 'day') {
+        if (control.checked) draft.selected.add(control.value);
+        else draft.selected.delete(control.value);
+      } else if (['mode', 'month', 'start', 'end'].includes(control.name)) {
+        draft[control.name] = control.value;
+        refreshDays();
+        draw();
+        target.querySelector(`[name="${control.name}"]`)?.focus({ preventScroll: true });
+      }
+    };
+    form.onsubmit = event => {
+      event.preventDefault();
+      const range = draft.mode === 'month' ? monthRange(draft.month) : draft;
+      if (!draft.selected.size) { status = 'Wähle mindestens einen Tag aus.'; draw(); return; }
+      void perform(async () => {
+        if (!await cloud.createRehearsalPoll({ ...range, title: draft.title, selected: draft.selected })) {
+          throw new Error('Prüfe die Angaben und ob Umfrageteilnehmende konfiguriert sind.');
+        }
+        location.hash = '#umfragen';
+        return 'Die Probenumfrage wurde gestartet.';
+      }, 'Die Probenumfrage konnte nicht gestartet werden.');
+    };
+  }
+
+  function drawPoll(poll) {
+    if (!poll) {
+      page('Probenumfrage', `<p>${polls || failure ? 'Diese Umfrage ist nicht verfügbar.' : 'Umfrage wird geladen …'}</p>`);
+      return;
+    }
+    const canVote = poll.voters.includes(email);
+    if (canVote && !selectedVote) {
+      expectedVote = poll.votes[email];
+      selectedVote = new Set(expectedVote);
+    }
+    page(poll.title, `<form class="gig-detail-panel">
+      <p>${canVote ? 'Setze ein Häkchen bei den Tagen, an denen du Zeit hast.' : 'Verfügbarkeit der Teilnehmenden'}</p>
+      <ul class="rehearsal-results">${poll.dates.map(date => {
+        const { names, unanimous } = rehearsalDateResult(poll, date);
+        return `<li><div>${canVote ? `<label class="checkbox"><input type="checkbox" name="date" value="${html(date)}"
+          ${selectedVote.has(date) ? 'checked' : ''}${busy ? ' disabled' : ''}> ${html(pollDateLabel(date))}</label>`
+          : `<strong>${html(pollDateLabel(date))}</strong>`}
+          ${unanimous ? '<span class="rehearsal-unanimous" title="Alle haben Zeit" aria-label="Alle haben Zeit">✓</span>' : ''}</div>
+          <p>${names.length ? html(names.join(', ')) : 'Noch keine Zusagen'}</p></li>`;
+      }).join('')}</ul>
+      ${canVote ? `<button class="primary" type="submit"${busy ? ' disabled' : ''}>Antwort speichern</button>` : ''}</form>`);
+    const form = target.querySelector('form');
+    form.onchange = event => {
+      const control = event.target;
+      if (control.name !== 'date') return;
+      if (control.checked) selectedVote.add(control.value);
+      else selectedVote.delete(control.value);
+    };
+    form.onsubmit = event => {
+      event.preventDefault();
+      if (!canVote) return;
+      void perform(async () => {
+        const answer = poll.dates.filter(date => selectedVote.has(date));
+        if (!await cloud.saveRehearsalVote(poll.id, answer, expectedVote)) {
+          selectedVote = undefined;
+          throw new Error('Die Antwort wurde inzwischen geändert. Prüfe deine Auswahl erneut.');
+        }
+        expectedVote = answer;
+        return 'Deine Antwort wurde gespeichert.';
+      }, 'Die Antwort konnte nicht gespeichert werden.');
+    };
+  }
+
+  async function perform(work, message) {
+    if (busy) return;
+    const activeRoute = route;
+    busy = true;
+    status = '';
+    draw();
+    try { status = await work(); }
+    catch (error) { status = error.code ? message : error.message || message; }
+    finally {
+      busy = false;
+      if (target && route === activeRoute && location.hash.startsWith('#umfragen')) draw();
+    }
+  }
+
+  return {
+    account, organizer, close() { target = undefined; stop(); stopGigs?.(); },
+    render(container, nextRoute) {
+      target = container;
+      if (nextRoute !== route) {
+        route = nextRoute;
+        selectedVote = undefined;
+        if (route === 'neu') {
+          const today = new Date();
+          const month = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+          draft = { mode: 'month', month, title: 'Probenumfrage', ...monthRange(month) };
+          refreshDays();
+        }
+      }
+      draw();
+    },
+  };
+}

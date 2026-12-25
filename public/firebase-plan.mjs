@@ -4,7 +4,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js';
 import {
   collection, deleteDoc, deleteField, doc, getDocFromServer, getDocsFromServer, getFirestore, onSnapshot,
-  runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc, writeBatch,
+  query, runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
 } from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js';
 import { readPlan } from './planner.mjs';
 import { needsCalendarSync } from './gig-calendar.mjs';
@@ -13,6 +13,7 @@ import { changeGigChecklist, statusHistory } from './gigs.mjs';
 import { changePoll, createPoll, pollSlot, sameGigDates } from './gig-poll.mjs';
 import { sandboxGig, sandboxHistory, sandboxPlanning, sandboxPoll, sandboxReason } from './sandbox.mjs';
 import { backupTimestampFields, createProductionBackup, readProductionBackup } from './production-backup.mjs';
+import { prepareRehearsalPoll } from './rehearsal-polls.mjs';
 
 function packBackupDocument(source) {
   const { calendarSync, historyVersion, ...data } = source;
@@ -107,13 +108,15 @@ export async function connectPlan({ sandbox = false } = {}) {
       queued++;
       if (queued >= 80) await flush();
     }
-    const [setlist, gigs, settings] = await Promise.all([
+    const [setlist, gigs, settings, rehearsals] = await Promise.all([
       getDocFromServer(doc(database, 'plans', 'band')),
       getDocsFromServer(collection(database, 'gigs')),
       getDocFromServer(doc(database, 'gigSettings', 'pollParticipants')),
+      getDocsFromServer(collection(database, 'rehearsalPolls')),
     ]);
     if (setlist.exists()) await stage(['plans', 'band'], setlist.data());
     if (settings.exists()) await stage(['gigSettings', 'pollParticipants'], settings.data());
+    for (const rehearsal of rehearsals.docs) await stage(['rehearsalPolls', rehearsal.id], rehearsal.data());
     for (const [index, record] of gigs.docs.entries()) {
       report(index, gigs.size);
       const { id } = record;
@@ -150,11 +153,13 @@ export async function connectPlan({ sandbox = false } = {}) {
       if (!snapshot.exists()) return;
       records.set(path, packBackupDocument(snapshot.data()));
     }
-    const [setlist, gigs, participants, calendars] = await Promise.all([
+    const [setlist, gigs, participants, calendars, rehearsals] = await Promise.all([
       getDocFromServer(planReference()), getDocsFromServer(dataCollection('gigs')),
       getDocFromServer(pollSettings()), getDocFromServer(calendarRef()),
+      getDocsFromServer(dataCollection('rehearsalPolls')),
     ]);
     for (const snapshot of [setlist, participants, calendars]) include(snapshot);
+    for (const rehearsal of rehearsals.docs) include(rehearsal);
     for (const gig of gigs.docs) {
       const { historyVersion, calendarSync } = gig.data();
       if (forRestore && fresh(calendarSync)) throw new Error('A calendar update is in progress.');
@@ -176,6 +181,43 @@ export async function connectPlan({ sandbox = false } = {}) {
 
   return {
     observeUser: callback => onAuthStateChanged(auth, callback),
+    watchGigPollList(callback, error) {
+      return onSnapshot(dataCollection('gigPolls'), { includeMetadataChanges: true }, snapshot => {
+        if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) {
+          callback(snapshot.docs.map(record => ({ ...record.data(), id: record.id })));
+        }
+      }, error);
+    },
+    watchRehearsalPolls(organizer, callback, error) {
+      const polls = dataCollection('rehearsalPolls');
+      const email = auth.currentUser.email.toLowerCase();
+      const source = organizer ? polls : query(polls, where('voters', 'array-contains', email));
+      return onSnapshot(source, { includeMetadataChanges: true }, snapshot => {
+        if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) {
+          callback(snapshot.docs.map(record => ({ ...record.data(), id: record.id })));
+        }
+      }, error);
+    },
+    createRehearsalPoll(input) {
+      return runTransaction(database, async transaction => {
+        const participants = (await transaction.get(pollSettings())).data()?.participants ?? {};
+        const poll = prepareRehearsalPoll(input, participants);
+        if (!poll) return false;
+        transaction.set(doc(dataCollection('rehearsalPolls')), { ...poll, createdAt: serverTimestamp() });
+        return true;
+      });
+    },
+    saveRehearsalVote(id, dates, expected) {
+      const email = auth.currentUser.email.toLowerCase();
+      return runTransaction(database, async transaction => {
+        const reference = dataDoc('rehearsalPolls', id);
+        const poll = (await transaction.get(reference)).data();
+        if (!poll || !poll.voters.includes(email) || dates.some(date => !poll.dates.includes(date))) return false;
+        if (JSON.stringify(poll.votes[email]) !== JSON.stringify(expected)) return false;
+        transaction.update(reference, { votes: { ...poll.votes, [email]: dates }, revision: poll.revision + 1 });
+        return true;
+      });
+    },
     async authorizeDrive() {
       productionOnly();
       if (auth.currentUser?.email?.toLowerCase() !== 'toern.on.band@gmail.com') {

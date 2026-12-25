@@ -34,9 +34,9 @@ async function request(method, path, token, values, expected) {
   let body;
   if (values) {
     headers['Content-Type'] = 'application/json';
-    body = JSON.stringify(path === ':commit' ? values : { fields: fields(values) });
+    body = JSON.stringify(path === ':commit' || path.endsWith(':runQuery') ? values : { fields: fields(values) });
   }
-  const response = await fetch(`${root}${path === ':commit' ? '' : '/'}${path}`, { method, headers, body });
+  const response = await fetch(`${root}${path.startsWith(':') ? '' : '/'}${path}`, { method, headers, body });
   const raw = await response.text();
   assert.equal(response.status, expected, `${method} ${path}: ${raw}`);
   return raw ? JSON.parse(raw) : {};
@@ -400,4 +400,28 @@ for (const scope of ['', `sandboxData/${newGeneration}/`]) {
   }] }, 200);
   assert.equal((await request('GET', scope + 'gigs/multi', member, undefined, 200)).fields.status.stringValue, 'accepted');
 }
-console.log('Production and sandbox rules verified, including daily votes, private comments and backup restore.');
+for (const scope of ['', `sandboxData/${newGeneration}/`]) {
+  const pollPath = scope + 'rehearsalPolls/july';
+  const name = prefix + '/' + pollPath;
+  const date = '2027-07-07';
+  const rehearsal = { title: 'Probe', start: '2027-07-01', end: '2027-07-31',
+    dates: [date], participants: { [voterAddress]: 'Member' }, voters: [voterAddress], votes: {}, revision: 1 };
+  const create = { writes: [{ update: { name, fields: fields(rehearsal) },
+    updateTransforms: [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }] }] };
+  await request('POST', ':commit', member, create, 403);
+  await request('POST', ':commit', organization, create, 200);
+  await request('GET', pollPath, member, undefined, 200);
+  await request('GET', pollPath, bob, undefined, 403);
+  const parent = scope ? scope.slice(0, -1) + ':runQuery' : ':runQuery';
+  await request('POST', parent, member, { structuredQuery: {
+    from: [{ collectionId: 'rehearsalPolls' }],
+    where: { fieldFilter: { field: { fieldPath: 'voters' }, op: 'ARRAY_CONTAINS', value: { stringValue: voterAddress } } },
+  } }, 200);
+  const answer = votes => ({ writes: [{ update: { name, fields: fields({ votes, revision: 2 }) },
+    updateMask: { fieldPaths: ['votes', 'revision'] } }] });
+  await request('POST', ':commit', member, answer({ [voterAddress]: ['2027-07-08'] }), 403);
+  await request('POST', ':commit', member, answer({ [bobAddress]: [date] }), 403);
+  await request('POST', ':commit', bob, answer({ [voterAddress]: [date] }), 403);
+  await request('POST', ':commit', member, answer({ [voterAddress]: [date] }), 200);
+}
+console.log('Production and sandbox rules verified, including rehearsal poll access and votes.');

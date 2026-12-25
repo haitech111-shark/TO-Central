@@ -4,6 +4,7 @@ import { createProductionBackup, readProductionBackup } from '../public/producti
 
 test('production backups round-trip private gig history and open and completed polls', () => {
   const documents = new Map([
+    ['rehearsalPolls/probe', { title: 'Probe', dates: ['2027-01-30'], votes: { alice: ['2027-01-30'] } }],
     ['gigs/summer', { title: 'Summer festival' }],
     ['gigPlanning/summer', { price: '1200 EUR' }],
     ['gigPlanning/summer/history/one', { createdAt: 1700000000000, text: 'Private note' }],

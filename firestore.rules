@@ -227,6 +227,7 @@ service cloud.firestore {
       }
 
       allow get: if areaAllowed('booking') || (gigAccess() && isVoter(resource.data));
+      allow list: if areaAllowed('booking');
       allow create: if !activeGigDeletion(deletionPath()) && areaAllowed('booking') && validPoll(1);
       allow update: if !activeGigDeletion(deletionPath()) && validUpdate();
       allow update: if (resource.data.date != request.resource.data.date || resource.data.get('endDate', '') != request.resource.data.get('endDate', ''))
@@ -451,6 +452,40 @@ service cloud.firestore {
         && request.resource.data.revision == resource.data.revision + 1;
     }
 
+    match /rehearsalPolls/{id} {
+      function listedVoter() {
+        return verifiedEmail() && request.auth.token.email.lower() in resource.data.voters;
+      }
+
+      function validRehearsal() {
+        let next = request.resource.data;
+        let settings = get(/databases/$(database)/documents/gigSettings/pollParticipants).data;
+        return next.keys().hasOnly(['title', 'start', 'end', 'dates', 'participants', 'voters', 'votes', 'revision', 'createdAt'])
+          && next.title is string && next.title.size() > 0 && next.title.size() <= 120
+          && next.start.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && next.end.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+          && next.start <= next.end && next.dates is list && next.dates.size() > 0 && next.dates.size() <= 366
+          && next.dates.toSet().size() == next.dates.size() && next.dates[0] >= next.start
+          && next.dates[next.dates.size() - 1] <= next.end
+          && next.participants == settings.participants && next.voters is list && next.voters.size() > 0
+          && next.voters.size() == next.participants.size() && next.voters.toSet() == next.participants.keys().toSet()
+          && next.votes == {} && next.revision == 1 && next.createdAt == request.time;
+      }
+
+      function validRehearsalVote() {
+        let email = request.auth.token.email.lower();
+        let next = request.resource.data;
+        let dates = next.votes[email];
+        return next.diff(resource.data).affectedKeys().hasOnly(['votes', 'revision'])
+          && next.revision == resource.data.revision + 1
+          && next.votes.diff(resource.data.votes).affectedKeys().hasOnly([email])
+          && dates is list && dates.toSet().size() == dates.size() && dates.hasOnly(resource.data.dates);
+      }
+
+      allow get, list: if areaAllowed('booking') || (bandMember() && listedVoter());
+      allow create: if areaAllowed('booking') && validRehearsal();
+      allow update: if bandMember() && listedVoter() && validRehearsalVote();
+    }
+
     function backupOperator() {
       return googleUser() && verifiedEmail() && request.auth.token.email.lower() == 'toern.on.band@gmail.com' && membershipAdmin();
     }
@@ -493,6 +528,9 @@ service cloud.firestore {
     }
     match /gigSettings/{setting} {
       allow write: if setting in ['calendars', 'pollParticipants'] && restoringProductionBackup();
+    }
+    match /rehearsalPolls/{id} {
+      allow write: if restoringProductionBackup();
     }
 
     // BEGIN GENERATED SANDBOX RULES
@@ -650,6 +688,7 @@ service cloud.firestore {
         }
 
         allow get: if sandboxActive() && (areaAllowed('booking') || (gigAccess() && isVoter(resource.data)));
+        allow list: if sandboxActive() && (areaAllowed('booking'));
         allow create: if sandboxActive() && (!activeGigDeletion(deletionPath()) && areaAllowed('booking') && validPoll(1));
         allow update: if sandboxActive() && (!activeGigDeletion(deletionPath()) && validUpdate());
         allow update: if sandboxActive() && ((resource.data.date != request.resource.data.date || resource.data.get('endDate', '') != request.resource.data.get('endDate', ''))
@@ -872,6 +911,40 @@ service cloud.firestore {
         allow create: if sandboxActive() && (areaAllowed('planer') && sandboxEditor() && validPlan() && request.resource.data.revision == 1);
         allow update: if sandboxActive() && (areaAllowed('planer') && sandboxEditor() && validPlan()
           && request.resource.data.revision == resource.data.revision + 1);
+      }
+
+      match /rehearsalPolls/{id} {
+        function listedVoter() {
+          return verifiedEmail() && request.auth.token.email.lower() in resource.data.voters;
+        }
+
+        function validRehearsal() {
+          let next = request.resource.data;
+          let settings = get(/databases/$(database)/documents/sandboxData/$(generation)/gigSettings/pollParticipants).data;
+          return next.keys().hasOnly(['title', 'start', 'end', 'dates', 'participants', 'voters', 'votes', 'revision', 'createdAt'])
+            && next.title is string && next.title.size() > 0 && next.title.size() <= 120
+            && next.start.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}') && next.end.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+            && next.start <= next.end && next.dates is list && next.dates.size() > 0 && next.dates.size() <= 366
+            && next.dates.toSet().size() == next.dates.size() && next.dates[0] >= next.start
+            && next.dates[next.dates.size() - 1] <= next.end
+            && next.participants == settings.participants && next.voters is list && next.voters.size() > 0
+            && next.voters.size() == next.participants.size() && next.voters.toSet() == next.participants.keys().toSet()
+            && next.votes == {} && next.revision == 1 && next.createdAt == request.time;
+        }
+
+        function validRehearsalVote() {
+          let email = request.auth.token.email.lower();
+          let next = request.resource.data;
+          let dates = next.votes[email];
+          return next.diff(resource.data).affectedKeys().hasOnly(['votes', 'revision'])
+            && next.revision == resource.data.revision + 1
+            && next.votes.diff(resource.data.votes).affectedKeys().hasOnly([email])
+            && dates is list && dates.toSet().size() == dates.size() && dates.hasOnly(resource.data.dates);
+        }
+
+        allow get, list: if sandboxActive() && (areaAllowed('booking') || (bandMember() && listedVoter()));
+        allow create: if sandboxActive() && (areaAllowed('booking') && validRehearsal());
+        allow update: if sandboxActive() && (bandMember() && listedVoter() && validRehearsalVote());
       }
     }
     // END GENERATED SANDBOX RULES
