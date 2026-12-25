@@ -7,7 +7,8 @@ export async function makeOverviewPdf(pdfLib, plan, collectionTitle) {
   const bold = await document.embedFont(StandardFonts.HelveticaBold);
   const supported = new Set(font.getCharacterSet());
   const songs = new Map(plan.songs.map(song => [song.id, song]));
-  const palette = markings(plan);
+  const usedMarkings = new Set(plan.sets.flatMap(set => set.entries.map(entry => markingId(songs.get(entry.songId)))));
+  const palette = markings(plan).filter(item => usedMarkings.has(item.id));
   const colors = new Map(palette.map(item => [item.id, rgb(...item.color.slice(1).match(/../g)
     .map(channel => Number.parseInt(channel, 16) / 255))]));
   const pdfText = text => [...text].map(char => supported.has(char.codePointAt(0)) ? char : '?').join('');
@@ -16,20 +17,28 @@ export async function makeOverviewPdf(pdfLib, plan, collectionTitle) {
   const height = 841.89;
   const margin = 30;
   const gap = 14;
-  let legendX = margin;
-  let legendY = 54;
+  const headerBaseline = 33;
+  const titleSize = 13;
+  const title = pdfText(`Törn On! / ${collectionTitle || 'Alle Sets'}`);
+  const availableWidth = width - 2 * margin;
+  const titleWidth = Math.min(bold.widthOfTextAtSize(title, titleSize), palette.length ? availableWidth * .55 : availableWidth);
+  const titleLines = wrapText(title, bold, titleSize, titleWidth);
+  const legendStart = margin + titleWidth + gap;
+  const legendSize = 7;
+  let legendX = legendStart;
+  let legendY = headerBaseline;
   const legend = palette.map(item => {
     const text = pdfText(item.label);
-    const space = font.widthOfTextAtSize(text, 8) + 17;
-    if (legendX + space > width - margin) {
-      legendX = margin;
-      legendY += 12;
+    const textWidth = font.widthOfTextAtSize(text, legendSize) + 8;
+    if (legendX + textWidth > width - margin && legendX > legendStart) {
+      legendX = legendStart;
+      legendY += 10;
     }
     const position = { text, x: legendX, y: height - legendY, color: colors.get(item.id) };
-    legendX += space;
+    legendX += textWidth + 9;
     return position;
   });
-  const top = legendY + (collectionTitle ? 40 : 24);
+  const top = Math.max(legendY, headerBaseline + (titleLines.length - 1) * 15) + 18;
   const columnCount = Math.max(1, overviewColumns(plan.sets).length);
   const columnWidth = (width - 2 * margin - (columnCount - 1) * gap) / columnCount;
   let page;
@@ -40,24 +49,27 @@ export async function makeOverviewPdf(pdfLib, plan, collectionTitle) {
     column = (column + 1) % columnCount;
     if (column === 0) {
       page = document.addPage([width, height]);
-      page.drawText('Törn On!  /  Setübersicht', { x: margin, y: height - 38, font: bold, size: 18, color: green });
+      for (const [index, line] of titleLines.entries()) {
+        page.drawText(line, { x: margin, y: height - headerBaseline - index * 15, font: bold, size: titleSize, color: green });
+      }
       for (const { text, x, y, color } of legend) {
         page.drawRectangle({ x, y: y + 1, width: 5, height: 5, color });
-        page.drawText(text, { x: x + 8, y, font, size: 8, color });
-      }
-      if (collectionTitle) {
-        page.drawText(pdfText(collectionTitle), { x: margin, y: height - legendY - 16, font: bold, size: 9, color: green, maxWidth: width - 2 * margin });
+        page.drawText(text, { x: x + 8, y, font, size: legendSize, color });
       }
     }
     y = height - top;
   }
 
   function wrap(text, typeface, size, indent = 0) {
+    return wrapText(pdfText(text), typeface, size, columnWidth - 10 - indent);
+  }
+
+  function wrapText(text, typeface, size, maxWidth) {
     const lines = [];
-    let remaining = pdfText(text);
+    let remaining = text;
     while (remaining) {
       let end = remaining.length;
-      while (typeface.widthOfTextAtSize(remaining.slice(0, end), size) > columnWidth - 10 - indent) end--;
+      while (end > 1 && typeface.widthOfTextAtSize(remaining.slice(0, end), size) > maxWidth) end--;
       if (end < remaining.length && remaining.lastIndexOf(' ', end) > 0) end = remaining.lastIndexOf(' ', end);
       lines.push(remaining.slice(0, end));
       remaining = remaining.slice(end).trimStart();

@@ -40,12 +40,15 @@ test('the overview PDF places the duration below the display name and omits GEMA
   const pdfLib = {
     PDFDocument: { create: async () => ({
       embedFont: async () => font,
-      addPage: () => ({ drawRectangle() {}, drawText: text => printed.push(text) }),
+      addPage: () => ({ drawRectangle() {}, drawText: (text, options) => printed.push({ text, ...options }) }),
       save: () => new Uint8Array(),
     }) }, StandardFonts: {}, rgb() {},
   };
-  await makeOverviewPdf(pdfLib, { songs: [song], sets: [{ title: 'Block A', entries: [{ songId: song.id }] }] });
-  assert.deepEqual(printed.slice(-3), ['Block A', '1. 90er Medley', 'Dauer: 5,5 Min.']);
+  await makeOverviewPdf(pdfLib, { songs: [song, { id: 'outside', title: 'Other song', marking: 'orange' }],
+    sets: [{ title: 'Block A', entries: [{ songId: song.id }] }] }, 'Schützenfest');
+  assert.deepEqual(printed.map(row => row.text), ['Törn On! / Schützenfest', 'Sängerin', 'Block A', '1. 90er Medley', 'Dauer: 5,5 Min.']);
+  assert.equal(printed[0].y, printed[1].y);
+  assert.ok(printed[1].x > printed[0].x + font.widthOfTextAtSize(printed[0].text, printed[0].size));
 });
 
 test('deleting a set removes all collection references and preserves repertoire songs', () => {
