@@ -536,7 +536,7 @@ export async function connectPlan({ sandbox = false } = {}) {
       transaction.set(doc(historyRef(id, gig.historyVersion), eventId), historyEntry({ type: 'task', text: result.text }));
       return true;
     }),
-    updateGigContract: (id, field, link, remove, eventId) => runTransaction(database, async transaction => {
+    updateGigContract: (id, field, link, remove, eventId, fileName) => runTransaction(database, async transaction => {
       const reference = planningRef(id);
       const [gigSnapshot, detailsSnapshot] = await Promise.all([
         transaction.get(dataDoc('gigs', id)), transaction.get(reference),
@@ -544,12 +544,12 @@ export async function connectPlan({ sandbox = false } = {}) {
       const gig = gigSnapshot.data();
       if (!gig) return false;
       const current = detailsSnapshot.data() ?? {};
-      const change = changeGigContract(current, field, link, remove);
+      const change = changeGigContract(current, field, link, remove, fileName);
       if (!change) return true;
       if (detailsSnapshot.exists()) {
-        transaction.update(reference, { [field]: change.value, revision: current.revision + 1 });
+        transaction.update(reference, { [field]: change.value, contractFileNames: change.names, revision: current.revision + 1 });
       } else {
-        const { details } = preparePlanning({ [field]: change.value });
+        const { details } = preparePlanning({ [field]: change.value, contractFileNames: change.names });
         transaction.set(reference, details);
       }
       transaction.set(doc(historyRef(id, gig.historyVersion), eventId), historyEntry({ type: 'details', text: change.text }));

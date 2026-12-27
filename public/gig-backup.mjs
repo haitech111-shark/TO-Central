@@ -1,6 +1,6 @@
 import { gigStatuses, manualGigTasks, planningFields, prepareGig } from './gigs.mjs';
 import { defaultGigTaxRates, euroCents, validGigTaxRate } from './gig-finances.mjs';
-import { gigContractFields, isContractLink, splitContractLinks } from './gig-contracts.mjs';
+import { gigContractFields, isContractLink, splitContractLinks, validContractFileNames } from './gig-contracts.mjs';
 
 const format = 'to-central-gigs';
 const eventTypes = new Set(['status', 'gig', 'note', 'dictated', 'details', 'task']);
@@ -52,6 +52,10 @@ export function readGigBackup(value) {
         throw new Error('Invalid contract link.');
       }
       details[field] = value;
+    }
+    if (record.details.contractFileNames !== undefined) {
+      if (!validContractFileNames(record.details.contractFileNames, details)) throw new Error('Invalid contract file names.');
+      details.contractFileNames = record.details.contractFileNames;
     }
     if (technologyNet !== undefined) {
       if (!validText(technologyNet, 400) || (technologyNet && euroCents(technologyNet) === undefined)) {

@@ -1,6 +1,6 @@
 import { defaultGigTaxRates, euroCents, validGigTaxRate } from './gig-finances.mjs';
 import { gigPlayTimeLabels, validGigPlayTimes } from './gig-play-times.mjs';
-import { gigContractFields, isContractLink, splitContractLinks } from './gig-contracts.mjs';
+import { gigContractFields, isContractLink, splitContractLinks, validContractFileNames } from './gig-contracts.mjs';
 
 export const gigStatuses = Object.freeze({
   inquiry: 'Anfrage',
@@ -79,6 +79,17 @@ export function preparePlanning(values, existing = {}) {
     if (value.length > 4000 || links.some(link => !isContractLink(link))) return { error: 'contract-link' };
     if (value || existing[field] !== undefined) details[field] = value;
     if (value !== (existing[field] ?? '')) changes.push(`Verträge – ${label}: Zuordnung geändert (${links.length}).`);
+  }
+  if (values.contractFileNames !== undefined || existing.contractFileNames !== undefined) {
+    const names = values.contractFileNames ?? existing.contractFileNames;
+    if (!validContractFileNames(names, details)) return { error: 'contract-link' };
+    details.contractFileNames = names;
+    const previousNames = existing.contractFileNames ?? {};
+    const namesChanged = Object.keys(names).length !== Object.keys(previousNames).length
+      || Object.entries(names).some(([link, name]) => previousNames[link] !== name);
+    if (namesChanged && !changes.some(change => change.startsWith('Verträge –'))) {
+      changes.push('Verträge: Dateinamen geändert.');
+    }
   }
   if ((details.price && details.price !== (existing.price ?? '') && euroCents(details.price) === undefined)
     || (technologyNet && euroCents(technologyNet) === undefined)) return { error: 'amount' };

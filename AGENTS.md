@@ -26,6 +26,7 @@ This repository maintains reusable Codex instructions and templates.
 - Keep dependencies pointing toward business logic. Isolate Firebase, storage, and other external services behind interfaces at the boundary. Keep vendor-specific types out of domain models and shared use-case contracts.
 - Enforce authorization at the trusted backend or data-service boundary, including direct access to private files. Keep private data and lead sheets out of public hosting assets.
 - Prefer the simplest design that meets current requirements. Introduce abstractions where they protect a boundary or serve a concrete use case.
+- Place administrative settings and user preferences in the Settings area on Desktop and Mobile. Feature-specific shortcuts may link to the corresponding settings section.
 - Preserve compatibility with existing clients and stored data. When changing a persisted format or public interface, document how existing data and callers will be handled.
 
 ## Production, Sandbox, and Backups

@@ -20,6 +20,7 @@ test('sandbox snapshots replace prices and free-text notes and exclude calendar 
     'kunde-1-1@example.test, kunde-1-2@example.test');
   assert.equal(sandboxPlanning({ signedContracts: 'https://drive.google.com/file/d/private/view' }, 0).signedContracts,
     'https://drive.google.com/file/d/example-signedContracts-1-1/view');
+  assert.deepEqual(sandboxPlanning({ contractFileNames: { 'https://drive.google.com/file/d/private/view': 'Private name.pdf' } }, 0).contractFileNames, {});
   assert.match(sandboxPoll({ comment: 'Interne Rücksprache', date: '2027-06-21' }).comment, /^Beispiel:/);
   assert.equal(sandboxReason({ text: 'Private Rückmeldung', pollCreatedAt: 123 }).pollCreatedAt, 123);
 });

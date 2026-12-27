@@ -149,8 +149,45 @@ textarea {
 .gig-play-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem .65rem; margin-block: .55rem; }
 .gig-play-fields strong { grid-column: 1 / -1; }
 .gig-play-fields input { min-width: 0; }
-.contract-drop { display: grid; gap: .35rem; padding: .6rem; margin-block: .5rem; border: 1px dashed var(--line); border-radius: .4rem; cursor: pointer; }
-.contract-drop input { width: 100%; min-width: 0; }
+.gig-contracts-panel .panel-heading { margin-bottom: .45rem; }
+.gig-contracts-panel .panel-heading h2 { margin: 0; }
+.gig-contract-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin: .4rem 0; }
+.gig-contract-grid > div { display: flex; flex-direction: column; min-width: 0; padding: .55rem; background: #f7f9f8; border: 1px solid var(--line); border-radius: .5rem; }
+.gig-contract-grid dt { font-weight: 700; }
+.gig-contract-grid dd { display: flex; flex: 1; flex-direction: column; min-width: 0; margin: .2rem 0 0; }
+.contract-list { flex: 1; min-height: 1.65rem; }
+.contract-list ul { display: grid; gap: .15rem; list-style: none; margin: 0; padding: 0; }
+.contract-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .25rem; overflow-wrap: anywhere; }
+.contract-list p, .contract-connection { margin: .15rem 0; color: var(--muted); font-size: .82rem; }
+.contract-remove { min-width: 2rem; padding: .2rem .4rem; line-height: 1; }
+.contract-drop { position: relative; display: grid; place-items: center; padding: .35rem .45rem; margin-top: .35rem; min-height: 2rem; text-align: center; font-size: .82rem; border: 1px dashed var(--line); border-radius: .35rem; cursor: pointer; }
+.contract-drop:focus-within { outline: 2px solid currentColor; outline-offset: 1px; }
+.contract-drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+[data-planner-mode="mobile"] .contract-drop { min-height: 44px; }
+.settings-page { max-width: 70rem; margin-inline: auto; }
+.settings-page > header { margin-bottom: 1.15rem; }
+.settings-layout { display: grid; gap: 1.25rem; align-items: start; }
+.settings-page[data-settings-section=""] .settings-menu { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .75rem; }
+.settings-page[data-settings-section]:not([data-settings-section=""]) .settings-layout { grid-template-columns: minmax(13rem, 17rem) minmax(0, 1fr); }
+.settings-menu { gap: .5rem; }
+.settings-menu a { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: .75rem; min-height: 3.75rem; padding: .8rem; color: var(--text, #203a2b); background: white; border: 1px solid var(--line); border-radius: .65rem; }
+.settings-menu a:hover, .settings-menu a[aria-current] { color: #183b2c; border-color: #709785; background: #e8f3ec; }
+[data-environment="test"] .settings-menu a:hover, [data-environment="test"] .settings-menu a[aria-current] { color: #722639; border-color: #b97e8b; background: #f9eaed; }
+.settings-menu small { display: block; color: var(--muted); font-weight: 400; }
+.settings-icon { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: .5rem; background: #edf2ef; font-size: 1.15rem; }
+.settings-chevron { color: var(--muted); font-size: 1.4rem; }
+.settings-back { display: inline-flex; align-items: center; min-height: 44px; margin-bottom: .35rem; }
+.settings-content { min-width: 0; }
+.settings-content > header { margin-bottom: 1rem; }
+.settings-panel { background: white; border: 1px solid var(--line); border-radius: .65rem; padding: 1rem; }
+.settings-panel > p:first-child { margin-top: 0; }
+.settings-values { display: grid; gap: .85rem; margin: 0 0 .85rem; }
+.settings-values dt { font-weight: 700; }
+.settings-values dd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .45rem; margin: .25rem 0 0; overflow-wrap: anywhere; }
+.settings-panel .environment-switch { background: #28523d; color: white; }
+[data-environment="test"] .settings-panel .environment-switch { background: #802c40; }
+[data-planner-mode="mobile"] .settings-page[data-settings-section] .settings-layout,
+[data-planner-mode="mobile"] .settings-page[data-settings-section] .settings-menu { grid-template-columns: minmax(0, 1fr); }
 .drop-target { box-shadow: inset 0 3px var(--accent); background: #eaf5e9; }
 .legend { display: flex; flex-wrap: wrap; gap: .75rem; font-size: .875rem; color: var(--muted); margin-bottom: .65rem; }
 .preview { grid-column: 1 / -1; }

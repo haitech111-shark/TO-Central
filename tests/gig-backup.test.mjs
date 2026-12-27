@@ -10,7 +10,8 @@ test('gig backup preserves private details and history but excludes live synchro
   const record = { gig, details: { price: '1.500 €', billingAddress: 'Rechnungsadresse', revision: 3,
     technologyNet: '320,00', priceTaxRate: 7.5, technologyTaxRate: 19, systemInPlace: true,
     customerEmails: 'contact@example.test, office@example.test', billingEmails: 'billing@example.test',
-    sentContracts: 'https://drive.google.com/file/d/sent/view', signedContracts: 'https://drive.google.com/file/d/signed/view' }, history: [note] };
+    sentContracts: 'https://drive.google.com/file/d/sent/view', signedContracts: 'https://drive.google.com/file/d/signed/view',
+    contractFileNames: { 'https://drive.google.com/file/d/signed/view': 'Vertrag unterschrieben.pdf' } }, history: [note] };
   const [restored] = readGigBackup(JSON.parse(JSON.stringify(createGigBackup([record]))));
   assert.equal(restored.gig.status, gig.status);
   assert.equal(restored.gig.id, gig.id);
@@ -21,6 +22,7 @@ test('gig backup preserves private details and history but excludes live synchro
   assert.equal(restored.details.billingEmails, record.details.billingEmails);
   assert.equal(restored.details.sentContracts, record.details.sentContracts);
   assert.equal(restored.details.signedContracts, record.details.signedContracts);
+  assert.deepEqual(restored.details.contractFileNames, record.details.contractFileNames);
   assert.deepEqual(restored.history, [note]);
   for (const key of ['revision', 'calendarSyncedRevision', 'historyVersion']) assert.equal(Object.hasOwn(restored.gig, key), false);
 });

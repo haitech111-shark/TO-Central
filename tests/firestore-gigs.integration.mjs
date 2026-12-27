@@ -410,7 +410,8 @@ for (const scope of ['', `sandboxData/${newGeneration}/`]) {
   assert.equal((await request('GET', scope + 'gigs/multi', member, undefined, 200)).fields.status.stringValue, 'accepted');
   const financials = { ...privateDetails, technologyNet: '450,00', priceTaxRate: 7, technologyTaxRate: 19, systemInPlace: true,
     customerEmails: 'contact@example.test, office@example.test', billingEmails: 'billing@example.test',
-    sentContracts: 'https://drive.google.com/file/d/sent/view', signedContracts: 'https://drive.google.com/file/d/signed/view' };
+    sentContracts: 'https://drive.google.com/file/d/sent/view', signedContracts: 'https://drive.google.com/file/d/signed/view',
+    contractFileNames: { 'https://drive.google.com/file/d/signed/view': 'signed.pdf' } };
   await request('PATCH', scope + 'gigPlanning/multi', member, financials, 403);
   await request('PATCH', scope + 'gigPlanning/multi', organization, { ...financials, priceTaxRate: -1 }, 403);
   await request('PATCH', scope + 'gigPlanning/multi', organization, { ...financials, systemInPlace: 'true' }, 403);

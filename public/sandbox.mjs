@@ -25,6 +25,7 @@ export function sandboxPlanning(details, index) {
     return euroCents(value) === euroCents(sample) ? samples[(index + 1) % samples.length] : sample;
   };
   return { ...details,
+    ...(details.contractFileNames !== undefined ? { contractFileNames: {} } : {}),
     ...Object.fromEntries(Object.keys(gigContractFields).filter(field => details[field] !== undefined)
       .map(field => [field, splitContractLinks(details[field]).map((_, position) =>
         `https://drive.google.com/file/d/example-${field}-${index + 1}-${position + 1}/view`).join('\n')])),

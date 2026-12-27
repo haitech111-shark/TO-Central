@@ -368,7 +368,7 @@ service cloud.firestore {
       function validDetails() {
         let data = request.resource.data;
         return data.keys().hasOnly(['customer', 'customerAddress', 'billingAddress', 'price', 'nextAction', 'revision', 'completedTasks',
-          'technologyNet', 'priceTaxRate', 'technologyTaxRate', 'systemInPlace', 'customerEmails', 'billingEmails', 'sentContracts', 'signedContracts'])
+          'technologyNet', 'priceTaxRate', 'technologyTaxRate', 'systemInPlace', 'customerEmails', 'billingEmails', 'sentContracts', 'signedContracts', 'contractFileNames'])
           && data.customer is string && data.customer.size() <= 400
           && data.customerAddress is string && data.customerAddress.size() <= 400
           && data.billingAddress is string && data.billingAddress.size() <= 400
@@ -376,6 +376,7 @@ service cloud.firestore {
           && data.get('billingEmails', '') is string && data.get('billingEmails', '').size() <= 400
           && data.get('sentContracts', '') is string && data.get('sentContracts', '').size() <= 4000
           && data.get('signedContracts', '') is string && data.get('signedContracts', '').size() <= 4000
+          && data.get('contractFileNames', {}) is map && data.get('contractFileNames', {}).size() <= 256
           && data.price is string && data.price.size() <= 400
           && data.get('technologyNet', '') is string && data.get('technologyNet', '').size() <= 400
           && validTaxRate(data.get('priceTaxRate', 7)) && validTaxRate(data.get('technologyTaxRate', 19))
@@ -874,7 +875,7 @@ service cloud.firestore {
         function validDetails() {
           let data = request.resource.data;
           return data.keys().hasOnly(['customer', 'customerAddress', 'billingAddress', 'price', 'nextAction', 'revision', 'completedTasks',
-            'technologyNet', 'priceTaxRate', 'technologyTaxRate', 'systemInPlace', 'customerEmails', 'billingEmails', 'sentContracts', 'signedContracts'])
+            'technologyNet', 'priceTaxRate', 'technologyTaxRate', 'systemInPlace', 'customerEmails', 'billingEmails', 'sentContracts', 'signedContracts', 'contractFileNames'])
             && data.customer is string && data.customer.size() <= 400
             && data.customerAddress is string && data.customerAddress.size() <= 400
             && data.billingAddress is string && data.billingAddress.size() <= 400
@@ -882,6 +883,7 @@ service cloud.firestore {
             && data.get('billingEmails', '') is string && data.get('billingEmails', '').size() <= 400
             && data.get('sentContracts', '') is string && data.get('sentContracts', '').size() <= 4000
             && data.get('signedContracts', '') is string && data.get('signedContracts', '').size() <= 4000
+            && data.get('contractFileNames', {}) is map && data.get('contractFileNames', {}).size() <= 256
             && data.price is string && data.price.size() <= 400
             && data.get('technologyNet', '') is string && data.get('technologyNet', '').size() <= 400
             && validTaxRate(data.get('priceTaxRate', 7)) && validTaxRate(data.get('technologyTaxRate', 19))

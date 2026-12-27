@@ -3,7 +3,7 @@ import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overv
 import { makeOverviewPdf } from './overview-pdf.mjs';
 import { changeGigChecklist, gigChecklist, gigPollAccepted, gigStatuses, prepareGig, preparePlanning, planningFields, planningEmailFields, splitPlanningEmails, statusHistory, nextGigAction } from './gigs.mjs';
 import { defaultGigTaxRates, gigAmounts } from './gig-finances.mjs';
-import { changeGigContract, gigContractFields, isContractLink, sandboxContractFolder, splitContractLinks } from './gig-contracts.mjs';
+import { changeGigContract, gigContractFields, isContractLink, parseContractRows, sandboxContractFolder, splitContractLinks } from './gig-contracts.mjs';
 import { connectContractDrive } from './google-drive-contracts.mjs';
 import { gigPlayDays, gigPlayTimeLabels } from './gig-play-times.mjs';
 import { calendarTarget, needsCalendarSync, removeGigCalendarEvents, syncCalendarEvent } from './gig-calendar.mjs';
@@ -12,6 +12,7 @@ import { areaNames, defaultAccess, canAccessArea } from './access.mjs';
 import { createGigBackup, readGigBackup } from './gig-backup.mjs';
 import { createBackupsView } from './backups-view.mjs';
 import { createRehearsalView } from './rehearsal-view.mjs';
+import { renderSettingsView, settingsHref, settingsSections } from './settings-view.mjs';
 import { gigDateRangeLabel, pollDateLabel, pollDays, pollReminderText, pollShareText, pollSlot, sameGigDates } from './gig-poll.mjs';
 import { sandboxGig, sandboxHistory, sandboxPlanning } from './sandbox.mjs';
 
@@ -100,6 +101,7 @@ let planningError = false;
 let contractDriveSession;
 let contractFolders;
 let stopWatchingContractFolders;
+let currentSettingsSection;
 const contractTransfers = new Set();
 let stopWatchingPlanning;
 const collapsedHistory = new Set();
@@ -208,6 +210,9 @@ async function startHostedPlan() {
       sandboxGeneration = undefined;
       stopWatchingGigs?.();
       stopPlanning();
+      stopWatchingContractFolders?.();
+      stopWatchingContractFolders = undefined;
+      contractFolders = undefined;
       stopPollView();
       stopWatchingGigs = undefined;
       stopCalendar();
@@ -252,7 +257,7 @@ async function startHostedPlan() {
         accessMatrix = matrix;
         sandboxGeneration = generation;
         accessState = 'ready';
-        if (!sandboxMode && memberAdmin && location.hash === '#mitglieder') void refreshMembers();
+        if (!sandboxMode && memberAdmin && isMembersSettingsRoute()) void refreshMembers();
         render();
         if (sandboxMode) {
           stopWatchingSandbox = cloud.watchSandbox(current => {
@@ -453,15 +458,19 @@ function moveSetOnBoard(source, target, after = false) {
   render();
 }
 
-function renderEnvironment() {
-  document.body.dataset.environment = sandboxMode ? 'test' : 'production';
-  document.querySelector('#sandbox-label').hidden = !sandboxMode;
+function environmentSwitch() {
   const destination = new URL(location.href);
   if (sandboxMode) destination.searchParams.delete('umgebung');
   else destination.searchParams.set('umgebung', 'test');
+  return `<a class="environment-switch" href="${html(destination.href)}">${sandboxMode ? 'Zur Produktion' : 'Zur Testumgebung'}</a>`;
+}
+
+function renderEnvironment() {
+  document.body.dataset.environment = sandboxMode ? 'test' : 'production';
+  document.querySelector('#sandbox-label').hidden = !sandboxMode;
   document.querySelector('#environment-controls').innerHTML = `
-    <a class="environment-switch" href="${html(destination.href)}">${sandboxMode ? 'Zur Produktion' : 'Zur Testumgebung'}</a>
-    ${sandboxMode && (!hosted || (accessState === 'ready' && memberAdmin))
+    ${environmentSwitch()}
+    ${sandboxMode && !sandboxGeneration && hosted && accessState === 'ready' && memberAdmin
       ? button('Produktivdaten übernehmen', 'sandbox-refresh', refreshingSandbox ? 'disabled' : '') : ''}`;
 }
 
@@ -527,12 +536,12 @@ function render() {
     renderAccess();
     return;
   }
-  if (hosted && sandboxMode && !sandboxGeneration) {
+  if (hosted && sandboxMode && !sandboxGeneration && !location.hash.startsWith('#einstellungen')) {
     document.querySelector('#navigation').innerHTML = reloadButton() + logoutButton();
     app.innerHTML = `<header><div><h1>Testumgebung</h1><p class="subtle">${memberAdmin
       ? 'Übernimm die Produktivdaten, um die Spielumgebung für die Band einzurichten.'
       : 'Die Spielumgebung wird verfügbar, sobald ein Administrator die Testdaten bereitstellt.'}</p></div>
-      ${mobile ? logoutButton() : ''}</header>`;
+      ${mobile ? logoutButton() : ''}</header><a href="${settingsHref('umgebung')}">Einstellungen öffnen</a>`;
     return;
   }
   const [route, parameters] = location.hash.slice(1).split('?', 2);
@@ -544,12 +553,14 @@ function render() {
     if (page === 'booking' && hosted) entries.push(['umfragen', 'Umfragen']);
     return entries;
   }));
-  if (!sandboxMode && memberAdmin) visiblePages.mitglieder = 'Mitglieder verwalten';
-  if (hosted && !sandboxMode && memberAdmin) visiblePages.backups = 'Backups';
+  visiblePages.einstellungen = 'Einstellungen';
+  const legacySettings = ['mitglieder', 'backups'].includes(route);
   const fallback = areaAvailable('planer') ? 'planer' : Object.keys(visiblePages)[0];
-  const page = route === 'umfrage' || (hosted && route === 'umfragen') ? route : mobile && (route === 'home' || !route) ? 'home'
+  const page = legacySettings ? 'einstellungen' : route === 'umfrage' || (hosted && route === 'umfragen') ? route : mobile && (route === 'home' || !route) ? 'home'
     : Object.hasOwn(visiblePages, route) ? route : fallback;
   currentPage = page;
+  const settings = page === 'einstellungen' ? settingsSections({ hosted, admin: memberAdmin, planner: areaAvailable('planer') }) : [];
+  currentSettingsSection = settings.find(section => section.id === (legacySettings ? route : mobileRoute.get('bereich')))?.id;
   if (page !== 'umfragen' && rehearsalView) {
     rehearsalView.close();
     rehearsalView = undefined;
@@ -599,16 +610,11 @@ function render() {
     rehearsalView.render(app, mobileRoute.get('probe'));
     return;
   }
-  if (page === 'backups') {
-    if (backupsView?.account !== user) backupsView = createBackupsView({ cloud, account: user, html });
-    backupsView.render(app);
+  if (page === 'einstellungen') {
+    renderSettings(settings, mobile);
     return;
   }
   if (page === 'umfrage') { renderPoll(pollId); return; }
-  if (page === 'mitglieder') {
-    renderMembers();
-    return;
-  }
   if (page === 'gigs' || page === 'booking') {
     renderGigBoard();
     return;
@@ -699,7 +705,6 @@ function render() {
         <div class="panel-heading"><h2>Sets</h2>${preview ? '' : button('Neues Set', 'set')}</div>
         <div class="legend" aria-label="Markierungen">
           ${markings(plan).map(item => `<span style="color:${item.color}">● ${html(item.label)}</span>`).join('')}
-          ${preview ? '' : button('Markierungen bearbeiten', 'markings')}
         </div>
         <div class="sets">${setCards || '<p>Lege ein Set an, um Songs einzuordnen.</p>'}</div>
       </section>
@@ -710,7 +715,7 @@ function render() {
 
 const mobileIcons = {
   home: '▦', planer: '☷', repertoire: '♫', leadsheets: '▤', gigs: '▣',
-  booking: '✉', technik: '⚙', promo: '◇', finanzen: '€', mitglieder: '◎', backups: '↓', umfragen: '✓',
+  booking: '✉', technik: '⚙', promo: '◇', finanzen: '€', umfragen: '✓', einstellungen: '⚙',
 };
 
 function mobileRouteFor(view, setId, collectionId = selectedCollectionId) {
@@ -737,7 +742,7 @@ function renderMobileNavigation(nav, page, view) {
 }
 
 function renderMobileHome(visiblePages) {
-  const available = new Set(['planer', 'leadsheets', 'mitglieder', 'gigs', 'booking', 'backups', 'umfragen']);
+  const available = new Set(['planer', 'leadsheets', 'gigs', 'booking', 'umfragen', 'einstellungen']);
   app.innerHTML = `<div class="mobile-screen">
     <header class="mobile-title"><div><h1>Menü</h1></div></header>
     <div class="mobile-home-grid">
@@ -793,7 +798,6 @@ function renderMobilePlanner(route, collections) {
         ${selectingSongs ? `<p class="subtle">${html(set.title)} · ${mobileSongCount(set.entries.length)}</p>` : ''}
         </div>${selectingSongs ? `<a class="mobile-finish" href="${html(mobileRouteFor('set', set.id))}">Fertig</a>`
           : `<div class="mobile-toolbar">
-            ${mobileOptions([button('Markierungen bearbeiten', 'markings')])}
             ${button('+', 'song', 'class="mobile-icon-button primary" aria-label="Neuer Song"')}
           </div>`}
       </header>
@@ -848,7 +852,7 @@ function renderMobilePlanner(route, collections) {
           `<a href="${overviewHref}">Setübersicht öffnen</a>`,
           button('Neue Sammlung', 'collection-new'),
           ...(selectedCollectionId ? [button('Sammlung bearbeiten', 'collection-edit')] : []),
-          button('Markierungen bearbeiten', 'markings'), button('Import / Sicherung', 'import'),
+          button('Import / Sicherung', 'import'),
           button('Rückgängig', 'undo', undoEnabled ? '' : 'disabled'), button('Desktop-Ansicht', 'toggle-planner-mode'),
         ])}
         ${button('+', 'set', 'class="mobile-icon-button primary" aria-label="Neues Set"')}
@@ -900,7 +904,7 @@ function membersWithOwnAccount(members) {
   return [own, ...members.filter(member => member.email !== email)];
 }
 
-function renderMembers() {
+function renderMembers(target = app) {
   const rows = membersWithOwnAccount(memberList ?? []).map(({ email, enabled, alias, role = 'member', own, emailManaged = true }) => `<div class="song" data-member-email="${html(email)}">
     <span aria-hidden="true"></span><span class="song-name">${html(alias || email)}
       <small class="song-comment">${alias ? html(email) + ' · ' : ''}${own ? 'Du · ' : ''}${enabled ? 'Freigeschaltet' : 'Gesperrt'} · ${html(memberRoles[role])}</small></span>
@@ -908,7 +912,7 @@ function renderMembers() {
     ${emailManaged ? button('Rolle ändern', 'member-role', `aria-label="Rolle ändern: ${html(email)}"`)
       + button(enabled ? 'Sperren' : 'Freischalten', enabled ? 'member-disable' : 'member-enable',
         `aria-label="${enabled ? 'Sperren' : 'Freischalten'}: ${html(email)}"`) : ''}</div></div>`).join('');
-  app.innerHTML = `<header><div><h1>Mitglieder verwalten</h1>
+  target.innerHTML = `<header><div><h1>Mitgliederverwaltung</h1>
     <p class="subtle">Freigeschaltete Mitglieder melden sich mit ihrer Google-Adresse an und können den Bandplan bearbeiten.</p></div>
     <div class="actions">${button('Bereichsrechte', 'access-matrix')}
     ${button('Umfrage-Teilnehmende', 'poll-participants')}
@@ -918,13 +922,81 @@ function renderMembers() {
       : !rows ? '<p>Noch keine Freigaben eingetragen.</p>' : ''}</section>`;
 }
 
+function isMembersSettingsRoute() {
+  const [route, params] = location.hash.slice(1).split('?', 2);
+  return route === 'mitglieder' || (route === 'einstellungen' && new URLSearchParams(params).get('bereich') === 'mitglieder');
+}
+
+function renderSettings(sections, mobile) {
+  const active = sections.find(section => section.id === currentSettingsSection);
+  const target = renderSettingsView(app, sections, active, mobile, html);
+  if (!target) return;
+  const productionUrl = new URL(location.href);
+  productionUrl.searchParams.delete('umgebung');
+  const panel = body => { target.innerHTML = `<header><h1>${html(active.title)}</h1></header><div class="settings-panel">${body}</div>`; };
+  switch (active.id) {
+    case 'mitglieder':
+      if (sandboxMode) panel(`<p>Konten, Rollen und Bereichsfreigaben gelten für beide Umgebungen.</p>
+        <a href="${html(productionUrl.href)}">Mitglieder in der Produktion verwalten</a>`);
+      else renderMembers(target);
+      break;
+    case 'kalender':
+      if (sandboxMode) panel('<p>Kalenderaktionen werden in der Testumgebung simuliert.</p>');
+      else {
+        watchBandCalendar();
+        panel(`<dl class="settings-values">
+          <div><dt>Törn On! Anfragen</dt><dd>${html(calendarConfig?.inquiries ?? 'Keine Kalender-ID hinterlegt')}</dd></div>
+          <div><dt>Törn On! Gigs + Proben</dt><dd>${html(calendarConfig?.confirmed ?? 'Keine Kalender-ID hinterlegt')}</dd></div>
+        </dl>${button('Kalender-IDs bearbeiten', 'gig-calendar-settings', 'class="primary"')}`);
+      }
+      break;
+    case 'vertragsordner':
+      if (sandboxMode && !sandboxGeneration) {
+        panel(`<p>Übernimm zuerst Produktivdaten, um die Testumgebung einzurichten.</p><a href="${settingsHref('umgebung')}">Zur Umgebung</a>`);
+        break;
+      }
+      watchContractFolderSettings();
+      panel(`<dl class="settings-values">${Object.entries(gigContractFields).map(([field, label]) => {
+        const folder = contractFolders?.[field];
+        return `<div data-contract-field="${field}"><dt>${label}</dt><dd>
+          <span>${html(folder?.name ?? (contractFolders ? 'Kein Zielordner hinterlegt' : 'Zielordner werden geladen …'))}</span>
+          ${button(folder ? 'Zielordner ändern' : 'Zielordner hinterlegen',
+            'gig-contract-configure', !contractFolders || contractTransfers.has('settings/' + field) ? 'disabled' : '')}
+        </dd></div>`;
+      }).join('')}</dl>`);
+      break;
+    case 'backups':
+      if (sandboxMode) panel(`<p>Backups sichern die Daten der Produktivumgebung.</p><a href="${html(productionUrl.href)}">Backups in der Produktion öffnen</a>`);
+      else {
+        if (backupsView?.account !== user) backupsView = createBackupsView({ cloud, account: user, html });
+        backupsView.render(target);
+      }
+      break;
+    case 'setlisten':
+      panel(`<p>Die Markierungen gelten für das Repertoire und die Setübersicht.</p>
+        ${button('Markierungen bearbeiten', 'markings', planReady ? '' : 'disabled')}`);
+      break;
+    case 'ansicht':
+      panel(`<p>Aktive Ansicht: ${mobile ? 'Mobil' : 'Desktop'}</p><div class="actions">
+        ${button(mobile ? 'Desktop-Ansicht verwenden' : 'Mobil-Ansicht verwenden', 'toggle-planner-mode')}
+        ${hosted ? installButton() : ''}${reloadButton()}${hosted ? logoutButton() : ''}</div>`);
+      break;
+    case 'umgebung':
+      panel(`<p>Aktive Umgebung: ${sandboxMode ? 'Testumgebung' : 'Produktion'}</p><div class="actions">
+        ${environmentSwitch()}
+        ${sandboxMode && (!hosted || memberAdmin) ? button('Produktivdaten übernehmen', 'sandbox-refresh', refreshingSandbox ? 'disabled' : '') : ''}
+      </div>`);
+      break;
+  }
+}
+
 async function refreshMembers() {
   const account = user;
   try {
     const records = await cloud.listMembers();
     if (user !== account || !memberAdmin) return;
     memberList = records.sort((left, right) => left.email.localeCompare(right.email));
-    if (location.hash === '#mitglieder') render();
+    if (isMembersSettingsRoute()) render();
   } catch {
     message('Die Freigabeliste konnte nicht geladen werden.');
   }
@@ -1047,17 +1119,22 @@ window.visualViewport?.addEventListener('resize', updateDialogViewport);
 window.visualViewport?.addEventListener('scroll', updateDialogViewport);
 window.addEventListener('resize', updateDialogViewport);
 
-function renderGigBoard() {
+function watchBandCalendar() {
   if (hosted && !sandboxMode && !stopWatchingCalendarConfig) {
     const account = user;
     stopWatchingCalendarConfig = cloud.watchCalendarConfig(config => {
       if (user !== account) return;
       calendarConfig = config;
       if (isGigPage()) renderGigBoard();
+      if (currentSettingsSection === 'kalender') render();
     }, () => {
       if (user === account) message('Die Kalendereinstellungen konnten nicht geladen werden.');
     });
   }
+}
+
+function renderGigBoard() {
+  watchBandCalendar();
   if (hosted && !stopWatchingGigs && !gigError) {
     const account = user;
     stopWatchingGigs = cloud.watchGigs(records => {
@@ -1120,7 +1197,6 @@ function renderGigBoard() {
     ${calendarConfig ? calendarToken ? '<span>Google-Kalender verbunden</span>'
       : button('Google-Kalender verbinden', 'gig-calendar-connect', calendarConnecting ? 'disabled' : '')
       : '<span>Bandkalender noch nicht eingerichtet</span>'}
-    ${memberAdmin ? button('Kalendereinstellungen', 'gig-calendar-settings') : ''}
   </div>` : '';
   app.innerHTML = `${header}${calendarControls}<label class="gig-filter">Status filtern<select id="gig-filter">
     <option value="">Alle Status</option>${Object.entries(gigStatuses).map(([status, title]) =>
@@ -1148,7 +1224,7 @@ async function editPollParticipants() {
   const account = user;
   try {
     const [members, selected] = await Promise.all([cloud.listMembers(), cloud.readPollParticipants()]);
-    if (user !== account || !memberAdmin || currentPage !== 'mitglieder') return;
+    if (user !== account || !memberAdmin || currentSettingsSection !== 'mitglieder') return;
     const eligible = membersWithOwnAccount(members).filter(member => member.enabled)
       .sort((a, b) => collator.compare(a.alias || a.email, b.alias || b.email));
     const options = eligible.map(({ email, alias }) => `<label class="checkbox"><input type="checkbox" name="participant" value="${html(email)}"${Object.hasOwn(selected, email) ? ' checked' : ''}>
@@ -1334,9 +1410,6 @@ async function showPollReasons() {
 function stopPlanning() {
   stopWatchingPlanning?.();
   stopWatchingPlanning = undefined;
-  stopWatchingContractFolders?.();
-  stopWatchingContractFolders = undefined;
-  contractFolders = undefined;
   planningGigId = undefined;
   planningHistoryVersion = undefined;
   previousGigTasksOpen = false;
@@ -1407,6 +1480,20 @@ async function saveGigTask(control) {
   } finally { control.disabled = false; }
 }
 
+function watchContractFolderSettings() {
+  if (!hosted || stopWatchingContractFolders) return;
+  const account = user;
+  const generation = sandboxGeneration;
+  stopWatchingContractFolders = cloud.watchContractFolders(folders => {
+    if (user !== account || sandboxGeneration !== generation) return;
+    contractFolders = folders;
+    if (currentSettingsSection === 'vertragsordner') render();
+    else if (planningGigId) refreshGigBoard();
+  }, () => {
+    if (user === account) message('Die zentralen Vertragsordner konnten nicht geladen werden.');
+  });
+}
+
 function renderPlanningGig(gig) {
   if (planningGigId !== gig.id || planningHistoryVersion !== gig.historyVersion) {
     stopPlanning();
@@ -1414,13 +1501,7 @@ function renderPlanningGig(gig) {
     planningHistoryVersion = gig.historyVersion;
     if (hosted) {
       const account = user;
-      stopWatchingContractFolders = cloud.watchContractFolders(folders => {
-        if (user !== account || planningGigId !== gig.id) return;
-        contractFolders = folders;
-        refreshGigBoard();
-      }, () => {
-        if (user === account && planningGigId === gig.id) message('Die zentralen Vertragsordner konnten nicht geladen werden.');
-      });
+      watchContractFolderSettings();
       stopWatchingPlanning = cloud.watchGigPlanning(gig.id, gig.historyVersion, data => {
         if (user !== account || planningGigId !== gig.id || planningHistoryVersion !== gig.historyVersion) return;
         planningData = data;
@@ -1464,7 +1545,8 @@ function renderPlanningGig(gig) {
       <div><dt>Kosten Technik</dt><dd>${amountPair(details.technologyNet, technologyTaxRate, 'net')}</dd></div>
       <div><dt>Anlage steht</dt><dd>${details.systemInPlace ? 'Ja' : 'Nein'}</dd></div>
     </dl>${planningData ? button('Planungsdaten bearbeiten', 'gig-planning-edit') : ''}</section>
-    ${planningData ? `<section class="gig-detail-panel"><h2>Verträge</h2><dl class="gig-detail-grid">
+    ${planningData ? `<section class="gig-detail-panel gig-contracts-panel"><div class="panel-heading"><h2>Verträge</h2>
+      ${button('Verträge zuordnen', 'gig-contracts-edit')}</div><dl class="gig-contract-grid">
       ${Object.entries(gigContractFields).map(([field, label]) => {
         const links = splitContractLinks(details[field]).filter(isContractLink);
         const folder = contractFolders?.[field];
@@ -1473,24 +1555,27 @@ function renderPlanningGig(gig) {
         const busy = contractTransfers.has(gig.id + '/' + field);
         const disabled = busy ? 'disabled' : '';
         const canUpload = sandboxMode || (hosted && connected);
-        const list = links.map((link, index) => `<li>${sandboxMode ? `Beispielvertrag ${index + 1}`
-          : `<a href="${html(link)}" target="_blank" rel="noopener noreferrer">Vertrag ${index + 1} in Drive öffnen</a>`}
-          ${button('Entfernen', 'gig-contract-remove', `data-contract-link="${html(link)}" aria-label="Vertrag ${index + 1} aus ${label} entfernen" ${disabled}`)}</li>`);
+        const list = links.map((link, index) => {
+          const fileName = details.contractFileNames?.[link] || `${sandboxMode ? 'Beispielvertrag' : 'Vertrag'} ${index + 1}`;
+          return `<li>${sandboxMode ? `<span>${html(fileName)}</span>`
+            : `<a href="${html(link)}" target="_blank" rel="noopener noreferrer">${html(fileName)}</a>`}
+            ${button('×', 'gig-contract-remove', `class="contract-remove" data-contract-link="${html(link)}"
+              aria-label="${html(fileName)} aus ${label} entfernen" ${disabled}`)}</li>`;
+        });
         return `<div data-contract-field="${field}"><dt>${label}</dt><dd>
-          ${list.length ? `<ul>${list.join('')}</ul>` : '–'}
-          ${hosted ? `<div class="actions">
-            ${folder ? `<small>${html(folder.name)}</small>` : '<small>Kein zentraler Ordner hinterlegt</small>'}
-            ${memberAdmin && contractFolders ? button(folder ? 'Zielordner ändern' : 'Zielordner hinterlegen',
-              'gig-contract-configure', disabled) : ''}
+          <div class="contract-list">${list.length ? `<ul>${list.join('')}</ul>` : '<p>Kein Vertrag zugeordnet</p>'}</div>
+          ${hosted && !sandboxMode && !connected ? `<div class="actions contract-connection">
+            ${folder ? '' : '<small>Kein Zielordner</small>'}
             ${folder && !sandboxMode && !connected ? button('Drive-Zugriff erlauben', 'gig-contract-folder', disabled) : ''}
           </div>` : ''}
           ${canUpload ? `<label class="contract-drop">
-            <span>${busy ? 'Datei wird verarbeitet …' : sandboxMode ? 'Datei auswählen oder hier ablegen (Testupload)' : 'Datei auswählen oder hier ablegen'}</span>
+            <span>${busy ? 'Datei wird verarbeitet …' : 'Datei auswählen oder ablegen'}</span>
             <input type="file" data-contract-upload aria-label="Vertragsdatei auswählen: ${label}" ${disabled}>
           </label>` : ''}
         </dd></div>`;
       }).join('')}
-    </dl>${button('Verträge zuordnen', 'gig-contracts-edit')}</section>` : ''}
+    </dl>${hosted && memberAdmin && !sandboxMode && (!contractFolders?.sentContracts || !contractFolders?.signedContracts)
+      ? `<a href="${settingsHref('vertragsordner')}">Vertragsordner einrichten</a>` : ''}</section>` : ''}
     <section class="gig-detail-panel"><h2>Nächste Aktion</h2><p>${html(details.nextAction || nextGigAction[gig.status])}</p></section>
     ${planningData ? renderGigChecklist(gig, details) : ''}
     <section class="gig-detail-panel"><div class="panel-heading"><h2>Historie</h2>${planningData ? `<div class="actions">
@@ -1522,12 +1607,14 @@ function renderPlanningGig(gig) {
 }
 
 async function performContractChange(gig, field, work) {
-  if (!Object.hasOwn(gigContractFields, field) || currentPage !== 'booking' || !areaAvailable('booking')) return;
-  const key = gig.id + '/' + field;
+  const configuring = !gig && currentSettingsSection === 'vertragsordner' && memberAdmin;
+  if (!Object.hasOwn(gigContractFields, field) || (!configuring && (!gig || currentPage !== 'booking' || !areaAvailable('booking')))) return;
+  const key = (gig?.id ?? 'settings') + '/' + field;
   if (contractTransfers.has(key)) return;
   const account = user;
   contractTransfers.add(key);
-  refreshGigBoard();
+  if (configuring) render();
+  else refreshGigBoard();
   try {
     const result = await work(account);
     if (result && account === user) message(result);
@@ -1541,7 +1628,10 @@ async function performContractChange(gig, field, work) {
     else message(error.code ? 'Die Vertragszuordnung konnte nicht gespeichert werden.' : error.message);
   } finally {
     contractTransfers.delete(key);
-    if (account === user && isGigPage()) refreshGigBoard();
+    if (account === user) {
+      if (currentSettingsSection === 'vertragsordner') render();
+      else if (isGigPage()) refreshGigBoard();
+    }
   }
 }
 
@@ -1583,12 +1673,12 @@ function chooseContractFolder(gig, field, configure = false) {
   });
 }
 
-async function saveContractLink(gig, field, link, remove) {
-  if (hosted) return cloud.updateGigContract(gig.id, field, link, remove, id());
+async function saveContractLink(gig, field, link, remove, fileName) {
+  if (hosted) return cloud.updateGigContract(gig.id, field, link, remove, id(), fileName);
   const data = localPlanning(gig.id);
-  const change = changeGigContract(data.details, field, link, remove);
+  const change = changeGigContract(data.details, field, link, remove, fileName);
   if (!change) return true;
-  data.details = { ...data.details, [field]: change.value, revision: (data.details.revision ?? 0) + 1 };
+  data.details = { ...data.details, [field]: change.value, contractFileNames: change.names, revision: (data.details.revision ?? 0) + 1 };
   localHistory(data, { type: 'details', text: change.text });
   saveLocalPlanning(gig.id, data);
   if (planningGigId === gig.id) planningData = data;
@@ -1612,7 +1702,7 @@ async function uploadGigContract(gig, field, file) {
     }
     if (user !== account) return;
     try {
-      if (!await saveContractLink(gig, field, link, false)) throw new Error('Gig unavailable.');
+      if (!await saveContractLink(gig, field, link, false, file.name)) throw new Error('Gig unavailable.');
     } catch {
       throw new Error(sandboxMode ? 'Der Testvertrag konnte nicht gespeichert werden.'
         : `Die Datei liegt in „${folder.name}“. Die Zuordnung ist fehlgeschlagen. Du kannst den Drive-Link unter „Verträge zuordnen“ einfügen. ${link}`);
@@ -1773,9 +1863,10 @@ function editGigPlanning(gig, contractsOnly = false) {
   const account = user;
   const existing = planningData.details;
   const eventId = id();
-  const contractFields = `<p>Füge pro Vertrag einen Google-Drive-Link ein, jeweils einen pro Zeile.</p>
+  const contractFields = `<p>Ein Google-Drive-Link pro Zeile. Für einen eigenen Linknamen verwende <code>Dateiname | Link</code>.</p>
     ${Object.entries(gigContractFields).map(([field, label]) =>
-      `<label>${label}<textarea name="${field}" maxlength="4000" rows="3">${html(existing[field] ?? '')}</textarea></label>`).join('')}`;
+      `<label>${label}<textarea name="${field}" rows="3">${html(splitContractLinks(existing[field]).map(link =>
+        existing.contractFileNames?.[link] ? `${existing.contractFileNames[link]} | ${link}` : link).join('\n'))}</textarea></label>`).join('')}`;
   form(contractsOnly ? 'Verträge zuordnen' : 'Planungsdaten bearbeiten',
     contractsOnly ? contractFields : `${Object.entries(planningFields).filter(([field]) => field !== 'price')
     .map(([field, label]) => Object.hasOwn(planningEmailFields, field)
@@ -1789,13 +1880,23 @@ function editGigPlanning(gig, contractsOnly = false) {
     <label>Umsatzsteuer auf die Technikkosten (%)<input name="technologyTaxRate" inputmode="decimal" required
       value="${html((existing.technologyTaxRate ?? defaultGigTaxRates.technologyTaxRate).toLocaleString('de-DE'))}"></label>
     <label class="checkbox"><input type="checkbox" name="systemInPlace"${existing.systemInPlace ? ' checked' : ''}> Anlage steht</label>`, async values => {
-    const input = contractsOnly ? { ...existing, ...Object.fromEntries(values) }
-      : { ...Object.fromEntries(values), systemInPlace: values.has('systemInPlace') };
+    const input = { ...Object.fromEntries(values), systemInPlace: values.has('systemInPlace') };
+    if (contractsOnly) {
+      Object.assign(input, existing);
+      input.contractFileNames = {};
+      for (const field of Object.keys(gigContractFields)) {
+        const rows = parseContractRows(values.get(field));
+        input[field] = rows.map(row => row.link).join('\n');
+        for (const { link, name } of rows) {
+          if (name) input.contractFileNames[link] = name;
+        }
+      }
+    }
     const { details, changes, error } = preparePlanning(input, existing);
     if (error === 'amount') throw new Error('Bitte gib einen gültigen Eurobetrag ein, zum Beispiel 1.250,50.');
     if (error === 'tax-rate') throw new Error('Bitte gib einen Steuersatz von 0 bis 100 % mit höchstens zwei Nachkommastellen ein.');
     if (error === 'email') throw new Error('Bitte prüfe die Kunden- und Rechnungs-E-Mail-Adressen.');
-    if (error === 'contract-link') throw new Error('Bitte gib pro Zeile einen gültigen Google-Drive-Dateilink ein. Jedes Feld darf bis zu 4.000 Zeichen enthalten.');
+    if (error === 'contract-link') throw new Error('Prüfe die Drive-Links und die Dateinamen. Ein Dateiname darf bis zu 255 Zeichen lang sein.');
     if (error) throw new Error('Bitte prüfe die Länge der Angaben.');
     if (!changes.length) return;
     if (user !== account) return false;
@@ -1920,6 +2021,7 @@ function stopCalendar() {
 }
 
 function editCalendarSettings() {
+  if (!hosted || sandboxMode || !memberAdmin || currentSettingsSection !== 'kalender') return;
   const account = user;
   form('Bandkalender einrichten', `
     <p>Trage die Kalender-IDs aus den Google-Kalendereinstellungen ein. Für den Abgleich braucht das verbundene Google-Konto Schreibrechte in beiden Kalendern.</p>
@@ -2532,12 +2634,16 @@ app.addEventListener('click', event => {
       break;
     }
     case 'gig-contract-configure':
+      if (currentSettingsSection === 'vertragsordner' && memberAdmin) {
+        chooseContractFolder(null, control.closest('[data-contract-field]')?.dataset.contractField, true);
+      }
+      break;
     case 'gig-contract-folder':
     case 'gig-contract-remove': {
       const gig = gigs?.find(item => item.id === control.closest('[data-gig-id]')?.dataset.gigId);
       const field = control.closest('[data-contract-field]')?.dataset.contractField;
       if (!gig || !Object.hasOwn(gigContractFields, field) || currentPage !== 'booking' || !areaAvailable('booking')) break;
-      if (control.dataset.action !== 'gig-contract-remove') chooseContractFolder(gig, field, control.dataset.action === 'gig-contract-configure');
+      if (control.dataset.action === 'gig-contract-folder') chooseContractFolder(gig, field);
       else if (window.confirm('Vertrag aus diesem Gig entfernen? Eine Datei in Google Drive bleibt dort erhalten.')) {
         void performContractChange(gig, field, async () => {
           if (!await saveContractLink(gig, field, control.dataset.contractLink, true)) {
@@ -2771,7 +2877,7 @@ window.addEventListener('hashchange', () => {
   render();
   if (plannerMode() === 'mobile') window.scrollTo(0, 0);
   if (restoreCollectionFocus) app.querySelector('#collection')?.focus({ preventScroll: true });
-  if (!sandboxMode && memberAdmin && location.hash === '#mitglieder') void refreshMembers();
+  if (!sandboxMode && memberAdmin && isMembersSettingsRoute()) void refreshMembers();
 });
 narrowScreen.addEventListener('change', () => {
   if (!plannerModePreference) render();

@@ -19,9 +19,12 @@ test('contract upload sends the file to the selected restricted folder', async (
   assert.equal(link, 'https://drive.google.com/file/d/contract/view');
   assert.match(uploaded, /"parents":\["signed-folder"\]/);
   assert.match(uploaded, /contract bytes/);
-  const linked = changeGigContract({}, 'signedContracts', link, false);
+  const linked = changeGigContract({}, 'signedContracts', link, false, file.name);
   assert.equal(linked.value, link);
-  assert.equal(changeGigContract({ signedContracts: link }, 'signedContracts', link, true).value, '');
+  assert.deepEqual(linked.names, { [link]: 'signed.pdf' });
+  const removed = changeGigContract({ signedContracts: link, contractFileNames: linked.names }, 'signedContracts', link, true);
+  assert.equal(removed.value, '');
+  assert.deepEqual(removed.names, {});
 });
 
 test('a publicly shared contract folder is rejected before upload', async () => {
