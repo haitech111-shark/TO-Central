@@ -1,5 +1,7 @@
 import { monthRange, rehearsalDateResult, rehearsalDays, rehearsalShareText } from './rehearsal-polls.mjs';
 import { gigDateRangeLabel, pollDateLabel } from './gig-poll.mjs';
+import { googleCalendar } from './google-calendar.mjs';
+import { scheduleRehearsal } from './rehearsal-calendar.mjs';
 
 const weekdays = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 const monthFormat = new Intl.DateTimeFormat('de-DE', { month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -20,6 +22,8 @@ export function createRehearsalView({ cloud, account, organizer, sandbox, html }
   let expectedVote;
   let previewDate = '';
   let shareComment = '';
+  let calendarToken;
+  const scheduled = new Set();
   let busy = false;
   let failure = false;
   const stop = cloud.watchRehearsalPolls(organizer, records => {
@@ -171,7 +175,8 @@ export function createRehearsalView({ cloud, account, organizer, sandbox, html }
           ${selectedVote.has(date) ? 'checked' : ''}${busy ? ' disabled' : ''}> ${dateLabel}</label>`
           : `<strong>${dateLabel}</strong>`}
           ${unanimous ? '<span class="rehearsal-unanimous" title="Alle haben Zeit" aria-label="Alle haben Zeit">✓</span>' : ''}</div>
-          <p>${names.length ? html(names.join(', ')) : 'Noch keine Zusagen'}${simulated ? ' <small>(Vorschau)</small>' : ''}</p></li>`;
+          <p>${names.length ? html(names.join(', ')) : 'Noch keine Zusagen'}${simulated ? ' <small>(Vorschau)</small>' : ''}</p>
+          ${organizer && unanimous ? rehearsalCalendarAction(poll, date) : ''}</li>`;
       }).join('')}</ul>
       ${canVote ? `<button class="primary" type="submit"${busy ? ' disabled' : ''}>Antwort speichern</button>` : ''}</form>`);
     if (organizer) {
@@ -199,6 +204,9 @@ export function createRehearsalView({ cloud, account, organizer, sandbox, html }
           return 'Die Probenumfrage wurde gelöscht.';
         }, 'Die Probenumfrage konnte nicht gelöscht werden.');
       };
+      for (const action of target.querySelectorAll('[data-schedule-rehearsal]')) {
+        action.onclick = () => scheduleDate(poll, action.dataset.scheduleRehearsal);
+      }
     }
     const form = target.querySelector('form');
     form.onchange = event => {
@@ -226,6 +234,48 @@ export function createRehearsalView({ cloud, account, organizer, sandbox, html }
         return 'Deine Antwort wurde gespeichert.';
       }, 'Die Antwort konnte nicht gespeichert werden.');
     };
+  }
+
+  function rehearsalCalendarAction(poll, date) {
+    if (scheduled.has(poll.id + '/' + date)) {
+      return `<p class="poll-success">${sandbox ? 'Übernahme simuliert' : 'Im Kalender „Törn On! Gigs + Proben“'}</p>`;
+    }
+    return `<button type="button" class="rehearsal-calendar-action" data-schedule-rehearsal="${html(date)}"
+      aria-label="${sandbox ? 'Kalenderübernahme simulieren' : 'In Kalender übernehmen'}: ${html(voteDate(date))}"
+      ${busy ? 'disabled' : ''}>${sandbox ? 'Kalenderübernahme simulieren' : 'In Kalender übernehmen'}</button>`;
+  }
+
+  function scheduleDate(poll, date) {
+    const key = poll.id + '/' + date;
+    void perform(async () => {
+      if (sandbox) {
+        scheduled.add(key);
+        return `„Probe TO“ am ${voteDate(date)} würde als Ganztagstermin in „Törn On! Gigs + Proben“ eingetragen.`;
+      }
+      if (!calendarToken) {
+        try { calendarToken = await cloud.authorizeCalendar(); }
+        catch { throw new Error('Google-Kalender konnte nicht verbunden werden. Prüfe die Freigabe und versuche es erneut.'); }
+      }
+      const [current, config] = await Promise.all([cloud.readRehearsalPoll(poll.id), cloud.readCalendarConfig()]);
+      if (!config?.confirmed) throw new Error('Richte zuerst in der Gigplanung den Kalender „Törn On! Gigs + Proben“ ein.');
+      if (!current?.dates.includes(date) || !rehearsalDateResult(current, date).unanimous) {
+        throw new Error('Für diesen Tag haben inzwischen nicht mehr alle zugesagt.');
+      }
+      try {
+        const calendar = googleCalendar(calendarToken, () => {
+          if (!target || route !== poll.id || !location.hash.startsWith('#umfragen')) throw new Error('Calendar request interrupted.');
+        });
+        const result = await scheduleRehearsal(calendar, config.confirmed, current, date);
+        scheduled.add(key);
+        return result === 'existing' ? 'Die Probe steht bereits im Kalender.' : 'Die Probe wurde in „Törn On! Gigs + Proben“ eingetragen.';
+      } catch (error) {
+        if (['unauthorized', 'forbidden'].includes(error.cause)) {
+          calendarToken = undefined;
+          throw new Error('Du brauchst Schreibzugriff auf „Törn On! Gigs + Proben“. Prüfe die Kalenderfreigabe und versuche es erneut.');
+        }
+        throw new Error('Die Probe konnte nicht in den Kalender übernommen werden. Bitte versuche es erneut.');
+      }
+    }, 'Die Probe konnte nicht in den Kalender übernommen werden.');
   }
 
   function bindSharing(poll) {

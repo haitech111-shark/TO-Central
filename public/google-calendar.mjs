@@ -14,12 +14,14 @@ export function googleCalendar(token, beforeRequest, fetcher = fetch) {
     });
     if (response.status === 401) throw new Error('Calendar authorization expired.', { cause: 'unauthorized' });
     if (response.status === 403) throw new Error('Calendar access denied.', { cause: 'forbidden' });
+    if (response.status === 409) throw new Error('Calendar entry already exists.', { cause: 'conflict' });
     if (missingAllowed && [404, 410].includes(response.status)) return;
     if (!response.ok) throw new Error(`Calendar request failed (${response.status}).`);
     if (response.status !== 204) return response.json();
   }
 
   return {
+    get: (calendarId, event) => request(calendarId, 'GET', `/${encodeURIComponent(event)}`, {}, undefined, true),
     async find(calendarId, gigId) {
       const { items = [], nextPageToken } = await request(calendarId, 'GET', '', {
         sharedExtendedProperty: `toCentralGigId=${gigId}`, showDeleted: 'false', maxResults: '5', fields: 'items(id),nextPageToken',

@@ -207,6 +207,10 @@ export async function connectPlan({ sandbox = false } = {}) {
         return true;
       });
     },
+    async readRehearsalPoll(id) {
+      const snapshot = await getDocFromServer(dataDoc('rehearsalPolls', id));
+      return snapshot.exists() ? { ...snapshot.data(), id } : undefined;
+    },
     renameRehearsalPoll(id, title, expectedTitle) {
       return runTransaction(database, async transaction => {
         const reference = dataDoc('rehearsalPolls', id);
@@ -348,6 +352,7 @@ export async function connectPlan({ sandbox = false } = {}) {
     watchCalendarConfig: (callback, error) => onSnapshot(calendarRef(), { includeMetadataChanges: true }, snapshot => {
       if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) callback(snapshot.data());
     }, error),
+    readCalendarConfig: async () => (await getDocFromServer(calendarRef())).data(),
     saveCalendarConfig: config => setDoc(calendarRef(), config),
     async authorizeCalendar() {
       if (sandbox) throw new Error('Google Calendar is unavailable in the sandbox.');
