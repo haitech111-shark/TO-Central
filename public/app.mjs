@@ -1,7 +1,7 @@
 import { demo } from './demo.mjs';
 import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overviewColumns, collectionSets, saveCollection, addSet, removeSet, markingId, markings, defaultSongDuration, validSongDuration, setDurationLabel } from './planner.mjs';
 import { makeOverviewPdf } from './overview-pdf.mjs';
-import { changeGigChecklist, gigChecklist, gigPollAccepted, gigStatuses, prepareGig, preparePlanning, planningFields, statusHistory, nextGigAction } from './gigs.mjs';
+import { changeGigChecklist, gigChecklist, gigPollAccepted, gigStatuses, prepareGig, preparePlanning, planningFields, planningEmailFields, splitPlanningEmails, statusHistory, nextGigAction } from './gigs.mjs';
 import { defaultGigTaxRates, gigAmounts } from './gig-finances.mjs';
 import { gigPlayDays, gigPlayTimeLabels } from './gig-play-times.mjs';
 import { calendarTarget, needsCalendarSync, removeGigCalendarEvents, syncCalendarEvent } from './gig-calendar.mjs';
@@ -1440,7 +1440,9 @@ function renderPlanningGig(gig) {
       <div><dt>Spielzeiten</dt><dd>${gigPlayTimeLabels(gig).map(label => `<span>${html(label)}</span>`).join('<br>') || '–'}</dd></div>
       <div><dt>Auftrittsadresse</dt><dd>${detailValue(gig.venueAddress)}</dd></div>
       ${Object.entries(planningFields).filter(([field]) => !['price', 'nextAction'].includes(field)).map(([field, label]) =>
-        `<div><dt>${label}</dt><dd>${detailValue(details[field])}</dd></div>`).join('')}
+        `<div><dt>${label}</dt><dd>${Object.hasOwn(planningEmailFields, field)
+          ? splitPlanningEmails(details[field]).map(html).join('<br>') || '–'
+          : detailValue(details[field])}</dd></div>`).join('')}
       <div><dt>Verhandelter Preis</dt><dd>${amountPair(details.price, priceTaxRate, 'gross')}</dd></div>
       <div><dt>Kosten Technik</dt><dd>${amountPair(details.technologyNet, technologyTaxRate, 'net')}</dd></div>
       <div><dt>Anlage steht</dt><dd>${details.systemInPlace ? 'Ja' : 'Nein'}</dd></div>
@@ -1614,7 +1616,10 @@ function editGigPlanning(gig) {
   const existing = planningData.details;
   const eventId = id();
   form('Planungsdaten bearbeiten', `${Object.entries(planningFields).filter(([field]) => field !== 'price')
-    .map(([field, label]) => `<label>${label}<textarea name="${field}" maxlength="400" rows="2">${html(existing[field] ?? '')}</textarea></label>`).join('')}
+    .map(([field, label]) => Object.hasOwn(planningEmailFields, field)
+      ? `<label>${label}<textarea name="${field}" inputmode="email" maxlength="400" rows="1">${html(splitPlanningEmails(existing[field]).join('\n'))}</textarea>
+          <small>Mehrere Adressen mit Komma oder je Zeile eingeben.</small></label>`
+      : `<label>${label}<textarea name="${field}" maxlength="400" rows="2">${html(existing[field] ?? '')}</textarea></label>`).join('')}
     <label>Verhandelter Preis (brutto)<input name="price" inputmode="decimal" maxlength="400" value="${html(existing.price ?? '')}"></label>
     <label>Umsatzsteuer auf den verhandelten Preis (%)<input name="priceTaxRate" inputmode="decimal" required
       value="${html((existing.priceTaxRate ?? defaultGigTaxRates.priceTaxRate).toLocaleString('de-DE'))}"></label>
@@ -1625,6 +1630,7 @@ function editGigPlanning(gig) {
     const { details, changes, error } = preparePlanning({ ...Object.fromEntries(values), systemInPlace: values.has('systemInPlace') }, existing);
     if (error === 'amount') throw new Error('Bitte gib einen gültigen Eurobetrag ein, zum Beispiel 1.250,50.');
     if (error === 'tax-rate') throw new Error('Bitte gib einen Steuersatz von 0 bis 100 % mit höchstens zwei Nachkommastellen ein.');
+    if (error === 'email') throw new Error('Bitte prüfe die Kunden- und Rechnungs-E-Mail-Adressen.');
     if (error) throw new Error('Bitte prüfe die Länge der Angaben.');
     if (!changes.length) return;
     if (user !== account) return false;

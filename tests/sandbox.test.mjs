@@ -16,6 +16,8 @@ test('sandbox snapshots replace prices and free-text notes and exclude calendar 
   assert.doesNotMatch(details.nextAction, /950/);
   assert.match(sandboxReason({ text: 'Private Begründung' }).text, /^Beispiel:/);
   assert.equal(sandboxPlanning({ technologyNet: '320,00', systemInPlace: true }, 0).technologyNet, '450 €');
+  assert.equal(sandboxPlanning({ customerEmails: 'a@real.example, b@real.example', billingEmails: 'c@real.example' }, 0).customerEmails,
+    'kunde-1-1@example.test, kunde-1-2@example.test');
   assert.match(sandboxPoll({ comment: 'Interne Rücksprache', date: '2027-06-21' }).comment, /^Beispiel:/);
   assert.equal(sandboxReason({ text: 'Private Rückmeldung', pollCreatedAt: 123 }).pollCreatedAt, 123);
 });

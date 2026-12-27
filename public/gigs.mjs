@@ -45,14 +45,28 @@ export function prepareGig({ title, date, endDate, location, notes, status, venu
   return { gig };
 }
 
-export const planningFields = Object.freeze({ customer: 'Kunde', customerAddress: 'Kundenadresse', billingAddress: 'Rechnungsadresse', price: 'Verhandelter Preis', nextAction: 'Nächste Aktion' });
+export const planningEmailFields = Object.freeze({ customerEmails: 'Kunden-E-Mail', billingEmails: 'Rechnungs-E-Mail' });
+export const planningFields = Object.freeze({
+  customer: 'Kunde', customerAddress: 'Kundenadresse', customerEmails: planningEmailFields.customerEmails,
+  billingAddress: 'Rechnungsadresse', billingEmails: planningEmailFields.billingEmails,
+  price: 'Verhandelter Preis', nextAction: 'Nächste Aktion',
+});
+
+export function splitPlanningEmails(value = '') {
+  return value.split(/[,;\r\n]+/).map(address => address.trim()).filter(Boolean);
+}
 
 export function preparePlanning(values, existing = {}) {
   const details = { revision: (existing.revision ?? 0) + 1 };
   if (existing.completedTasks !== undefined) details.completedTasks = existing.completedTasks;
   const changes = [];
   for (const [field, label] of Object.entries(planningFields)) {
-    const value = (values[field] ?? '').trim();
+    let value = (values[field] ?? '').trim();
+    if (Object.hasOwn(planningEmailFields, field)) {
+      const addresses = splitPlanningEmails(value);
+      if (addresses.some(address => !/^[^\s@<>]+@[^\s@<>.]+(?:\.[^\s@<>.]+)+$/.test(address))) return { error: 'email' };
+      value = [...new Set(addresses)].join(', ');
+    }
     if (value.length > 400) return { error: 'fields' };
     details[field] = value;
     if (value !== (existing[field] ?? '')) changes.push(`${label}: ${existing[field] || '–'} → ${value || '–'}`);

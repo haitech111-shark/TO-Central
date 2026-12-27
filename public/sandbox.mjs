@@ -1,4 +1,5 @@
 import { euroCents } from './gig-finances.mjs';
+import { splitPlanningEmails } from './gigs.mjs';
 
 const prices = ['950 €', '1.250 €', '1.650 €', '2.100 €'];
 const technologyPrices = ['320 €', '450 €', '580 €', '650 €'];
@@ -23,6 +24,9 @@ export function sandboxPlanning(details, index) {
     return euroCents(value) === euroCents(sample) ? samples[(index + 1) % samples.length] : sample;
   };
   return { ...details,
+    ...Object.fromEntries(['customerEmails', 'billingEmails'].filter(field => details[field] !== undefined)
+      .map(field => [field, splitPlanningEmails(details[field]).map((_, position) =>
+        `${field === 'customerEmails' ? 'kunde' : 'rechnung'}-${index + 1}-${position + 1}@example.test`).join(', ')])),
     price: sampleAmount(details.price, prices),
     ...(details.technologyNet !== undefined ? { technologyNet: sampleAmount(details.technologyNet, technologyPrices) } : {}),
     nextAction: details.nextAction ? 'Beispiel: Ablauf mit dem Veranstalter abstimmen' : '',

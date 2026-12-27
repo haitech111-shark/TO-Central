@@ -55,6 +55,15 @@ test('planning details retain current values and record private changes', () => 
   assert.equal(preparePlanning({ price: 'x'.repeat(401) }).error, 'fields');
 });
 
+test('planning stores one or more addresses per field and validates each address', () => {
+  const { details } = preparePlanning({ customerEmails: 'first@example.test, second@example.test\nfirst@example.test',
+    billingEmails: 'billing@example.test' });
+  assert.equal(details.customerEmails, 'first@example.test, second@example.test');
+  assert.equal(details.billingEmails, 'billing@example.test');
+  assert.equal(preparePlanning({ billingEmails: 'billing@example.test, invalid' }).error, 'email');
+  assert.equal(preparePlanning({ ...details, billingEmails: '' }, details).details.billingEmails, '');
+});
+
 test('gig finance amounts are converted in the correct direction with German currency input', () => {
   const normalize = value => value.replace(/\s/g, ' ');
   assert.equal(euroCents('1.234,56 EUR'), 123456);
