@@ -111,6 +111,10 @@ Eine UID-Freigabe lässt sich bei Bedarf weiterhin so einrichten:
 Prüfe den Zugriff mit einem freigeschalteten Konto, bevor du die echte Setliste über **Import / Sicherung** als gemeinsamen Bandplan hochlädst. Ein Import ersetzt den gemeinsamen Plan.
 
 Änderungen werden mit einer Versionsprüfung gespeichert. Wenn sich der Plan inzwischen geändert hat, lädt die App den neueren Stand und die Änderung kann erneut ausgeführt werden. Der lokale Testmodus unter `localhost` arbeitet weiterhin mit dem Browser-Speicher. Die Lead-Sheet-Verwaltung bleibt dort verfügbar.
+## Vertragsupload in Google Drive
+
+Für den Vertragsupload in der Gigplanung verbindet jede berechtigte Person im Browser je einen geschützten Drive-Zielordner für **An Kunden gesendet** und **Unterschrieben zurück**. Das Google-Konto braucht Schreibzugriff auf diese Ordner. Der Upload verwendet die bereits eingerichteten Drive- und Picker-APIs. Beim Entfernen einer Zuordnung bleibt die Datei in Drive erhalten. Die Testumgebung speichert nur simulierte Zuordnungen.
+
 ## Produktionsbackups in Google Drive
 
 Die App speichert benannte JSON-Sicherungen im privaten Ordner `22_Backups` des Google-Kontos `toern.on.band@gmail.com`. Die Sicherung enthält den gemeinsamen Setlistenplan, Gig-Karten, vertrauliche Planungsdaten und die aktive Historie, Bandumfragen einschließlich Antworten und Begründungen sowie Kalender- und Umfragekonfiguration. Konten, Rollen, Testdaten, lokale Lead-Sheet-Dateien und Einträge in Google Kalender bleiben außerhalb dieser Datensicherung.

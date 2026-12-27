@@ -3,7 +3,8 @@ import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overv
 import { makeOverviewPdf } from './overview-pdf.mjs';
 import { changeGigChecklist, gigChecklist, gigPollAccepted, gigStatuses, prepareGig, preparePlanning, planningFields, planningEmailFields, splitPlanningEmails, statusHistory, nextGigAction } from './gigs.mjs';
 import { defaultGigTaxRates, gigAmounts } from './gig-finances.mjs';
-import { gigContractFields, isContractLink, splitContractLinks } from './gig-contracts.mjs';
+import { changeGigContract, gigContractFields, isContractLink, splitContractLinks } from './gig-contracts.mjs';
+import { connectContractDrive } from './google-drive-contracts.mjs';
 import { gigPlayDays, gigPlayTimeLabels } from './gig-play-times.mjs';
 import { calendarTarget, needsCalendarSync, removeGigCalendarEvents, syncCalendarEvent } from './gig-calendar.mjs';
 import { googleCalendar } from './google-calendar.mjs';
@@ -96,6 +97,8 @@ let previousGigTasksOpen = false;
 let pollView;
 let planningData;
 let planningError = false;
+let contractDriveSession;
+const contractTransfers = new Set();
 let stopWatchingPlanning;
 const collapsedHistory = new Set();
 let activeDictation;
@@ -1451,10 +1454,23 @@ function renderPlanningGig(gig) {
     ${planningData ? `<section class="gig-detail-panel"><h2>Verträge</h2><dl class="gig-detail-grid">
       ${Object.entries(gigContractFields).map(([field, label]) => {
         const links = splitContractLinks(details[field]).filter(isContractLink);
-        const list = links.map((link, index) => sandboxMode
-          ? `<li>Beispielvertrag ${index + 1}</li>`
-          : `<li><a href="${html(link)}" target="_blank" rel="noopener noreferrer">Vertrag ${index + 1} in Drive öffnen</a></li>`);
-        return `<div><dt>${label}</dt><dd>${list.length ? `<ul>${list.join('')}</ul>` : '–'}</dd></div>`;
+        const folder = contractDriveSession?.account === user ? contractDriveSession?.folders[field] : undefined;
+        const busy = contractTransfers.has(gig.id + '/' + field);
+        const disabled = busy ? 'disabled' : '';
+        const canUpload = sandboxMode || (hosted && folder);
+        const list = links.map((link, index) => `<li>${sandboxMode ? `Beispielvertrag ${index + 1}`
+          : `<a href="${html(link)}" target="_blank" rel="noopener noreferrer">Vertrag ${index + 1} in Drive öffnen</a>`}
+          ${button('Entfernen', 'gig-contract-remove', `data-contract-link="${html(link)}" aria-label="Vertrag ${index + 1} aus ${label} entfernen" ${disabled}`)}</li>`);
+        return `<div data-contract-field="${field}"><dt>${label}</dt><dd>
+          ${list.length ? `<ul>${list.join('')}</ul>` : '–'}
+          ${hosted && !sandboxMode ? `<div class="actions">
+            ${button(folder ? 'Ordner ändern' : 'Drive-Ordner verbinden', 'gig-contract-folder', disabled)}
+            ${folder ? `<small>${html(folder.name)}</small>` : ''}</div>` : ''}
+          ${canUpload ? `<label class="contract-drop">
+            <span>${busy ? 'Datei wird verarbeitet …' : sandboxMode ? 'Datei auswählen oder hier ablegen (Testupload)' : 'Datei auswählen oder hier ablegen'}</span>
+            <input type="file" data-contract-upload aria-label="Vertragsdatei auswählen: ${label}" ${disabled}>
+          </label>` : ''}
+        </dd></div>`;
       }).join('')}
     </dl>${button('Verträge zuordnen', 'gig-contracts-edit')}</section>` : ''}
     <section class="gig-detail-panel"><h2>Nächste Aktion</h2><p>${html(details.nextAction || nextGigAction[gig.status])}</p></section>
@@ -1471,6 +1487,105 @@ function renderPlanningGig(gig) {
     <div class="actions">${button('Gig löschen', 'gig-delete', 'class="danger"')}</div>
     </section>`;
   if (focusedTask) app.querySelector(`[data-gig-task="${focusedTask}"]`)?.focus({ preventScroll: true });
+  for (const zone of app.querySelectorAll('.contract-drop')) {
+    const field = zone.closest('[data-contract-field]').dataset.contractField;
+    const input = zone.querySelector('input');
+    input.onchange = () => { if (input.files.length) void uploadGigContract(gig, field, input.files[0]); };
+    zone.ondragover = event => {
+      if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+    };
+    zone.ondrop = event => {
+      if (!event.dataTransfer.files.length) return;
+      event.preventDefault();
+      if (event.dataTransfer.files.length !== 1) { message('Bitte lege jeweils eine Vertragsdatei ab.'); return; }
+      if (!input.disabled) void uploadGigContract(gig, field, event.dataTransfer.files[0]);
+    };
+  }
+}
+
+async function performContractChange(gig, field, work) {
+  if (!Object.hasOwn(gigContractFields, field) || currentPage !== 'booking' || !areaAvailable('booking')) return;
+  const key = gig.id + '/' + field;
+  if (contractTransfers.has(key)) return;
+  const account = user;
+  contractTransfers.add(key);
+  refreshGigBoard();
+  try {
+    const result = await work(account);
+    if (result && account === user) message(result);
+  } catch (error) {
+    if (account !== user) return;
+    if (error.cause === 401 && contractDriveSession?.account === account) contractDriveSession = undefined;
+    if (error.cause === 'public-folder') message('Wähle einen Drive-Ordner, der nur für berechtigte Personen freigegeben ist.');
+    else if (error.cause === 'folder' || error.cause === 403) message('Prüfe, ob dein Google-Konto Schreibzugriff auf den Vertragsordner hat.');
+    else if (error.cause === 401) message('Verbinde den Vertragsordner erneut. Die Google-Anmeldung ist abgelaufen.');
+    else message(error.code ? 'Die Vertragszuordnung konnte nicht gespeichert werden.' : error.message);
+  } finally {
+    contractTransfers.delete(key);
+    if (account === user && isGigPage()) refreshGigBoard();
+  }
+}
+
+function chooseContractFolder(gig, field) {
+  if (!hosted || sandboxMode) return;
+  void performContractChange(gig, field, async account => {
+    if (contractDriveSession?.account !== account) {
+      let credentials;
+      try { credentials = await cloud.authorizeContractDrive(); }
+      catch { throw new Error('Google Drive konnte nicht verbunden werden. Gib den Zugriff frei und versuche es erneut.'); }
+      if (user !== account) return;
+      contractDriveSession = { account, drive: connectContractDrive(credentials), folders: {} };
+    }
+    const session = contractDriveSession;
+    const key = `to-central-contract-folder-${account.uid}-${field}`;
+    const saved = localStorage.getItem(key);
+    let folder;
+    if (saved && !session.folders[field]) {
+      try { folder = await session.drive.checkFolder(saved); }
+      catch (error) { if (error.cause === 401) throw error; }
+    }
+    folder ??= await session.drive.chooseFolder(gigContractFields[field]);
+    if (!folder || user !== account) return;
+    localStorage.setItem(key, folder.id);
+    session.folders[field] = folder;
+    return 'Der Vertragsordner ist verbunden.';
+  });
+}
+
+async function saveContractLink(gig, field, link, remove) {
+  if (hosted) return cloud.updateGigContract(gig.id, field, link, remove, id());
+  const data = localPlanning(gig.id);
+  const change = changeGigContract(data.details, field, link, remove);
+  if (!change) return true;
+  data.details = { ...data.details, [field]: change.value, revision: (data.details.revision ?? 0) + 1 };
+  localHistory(data, { type: 'details', text: change.text });
+  saveLocalPlanning(gig.id, data);
+  if (planningGigId === gig.id) planningData = data;
+  return true;
+}
+
+async function uploadGigContract(gig, field, file) {
+  await performContractChange(gig, field, async account => {
+    const session = contractDriveSession;
+    const folder = session?.account === account ? session?.folders[field] : undefined;
+    if (!sandboxMode && !folder) throw new Error('Verbinde zuerst den Drive-Ordner für diese Vertragsart.');
+    let link;
+    try {
+      link = sandboxMode ? `https://drive.google.com/file/d/example-${id()}/view`
+        : await session.drive.upload(file, folder.id);
+    } catch (error) {
+      if (error.cause) throw error;
+      throw new Error('Die Datei konnte nicht nach Google Drive hochgeladen werden.');
+    }
+    if (user !== account) return;
+    try {
+      if (!await saveContractLink(gig, field, link, false)) throw new Error('Gig unavailable.');
+    } catch {
+      throw new Error(sandboxMode ? 'Der Testvertrag konnte nicht gespeichert werden.'
+        : `Die Datei liegt in „${folder.name}“. Die Zuordnung ist fehlgeschlagen. Du kannst den Drive-Link unter „Verträge zuordnen“ einfügen. ${link}`);
+    }
+    return sandboxMode ? 'Testvertrag zugeordnet.' : 'Datei hochgeladen und dem Gig zugeordnet.';
+  });
 }
 
 function restoreLocalGigs(records) {
@@ -2381,6 +2496,22 @@ app.addEventListener('click', event => {
     case 'gig-edit': {
       const gig = gigs?.find(item => item.id === control.closest('[data-gig-id]')?.dataset.gigId);
       if (gig) editGig(gig);
+      break;
+    }
+    case 'gig-contract-folder':
+    case 'gig-contract-remove': {
+      const gig = gigs?.find(item => item.id === control.closest('[data-gig-id]')?.dataset.gigId);
+      const field = control.closest('[data-contract-field]')?.dataset.contractField;
+      if (!gig || !Object.hasOwn(gigContractFields, field) || currentPage !== 'booking' || !areaAvailable('booking')) break;
+      if (control.dataset.action === 'gig-contract-folder') chooseContractFolder(gig, field);
+      else if (window.confirm('Vertrag aus diesem Gig entfernen? Eine Datei in Google Drive bleibt dort erhalten.')) {
+        void performContractChange(gig, field, async () => {
+          if (!await saveContractLink(gig, field, control.dataset.contractLink, true)) {
+            throw new Error('Die Vertragszuordnung konnte nicht entfernt werden.');
+          }
+          return 'Vertrag vom Gig entfernt.';
+        });
+      }
       break;
     }
     case 'gig-planning-edit':

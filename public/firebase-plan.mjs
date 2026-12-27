@@ -9,7 +9,8 @@ import {
 import { readPlan } from './planner.mjs';
 import { needsCalendarSync } from './gig-calendar.mjs';
 import { calendarEventsScope } from './google-calendar.mjs';
-import { changeGigChecklist, statusHistory } from './gigs.mjs';
+import { changeGigChecklist, preparePlanning, statusHistory } from './gigs.mjs';
+import { changeGigContract } from './gig-contracts.mjs';
 import { changePoll, createPoll, pollSlot, sameGigDates } from './gig-poll.mjs';
 import { sandboxGig, sandboxHistory, sandboxPlanning, sandboxPoll, sandboxReason } from './sandbox.mjs';
 import { backupTimestampFields, createProductionBackup, readProductionBackup } from './production-backup.mjs';
@@ -179,6 +180,16 @@ export async function connectPlan({ sandbox = false } = {}) {
     return records;
   }
 
+  async function authorizeDriveFiles() {
+    productionOnly();
+    const provider = new GoogleAuthProvider();
+    provider.addScope('https://www.googleapis.com/auth/drive.file');
+    const result = await reauthenticateWithPopup(auth.currentUser, provider);
+    const token = GoogleAuthProvider.credentialFromResult(result)?.accessToken;
+    if (!token) throw new Error('Drive authorization unavailable.');
+    return { token, apiKey: config.apiKey, appId: config.messagingSenderId ?? '188456451809' };
+  }
+
   return {
     observeUser: callback => onAuthStateChanged(auth, callback),
     watchGigPollList(callback, error) {
@@ -237,13 +248,9 @@ export async function connectPlan({ sandbox = false } = {}) {
       if (auth.currentUser?.email?.toLowerCase() !== 'toern.on.band@gmail.com') {
         throw new Error('Sign in to TO-Central with the band account.');
       }
-      const provider = new GoogleAuthProvider();
-      provider.addScope('https://www.googleapis.com/auth/drive.file');
-      const result = await reauthenticateWithPopup(auth.currentUser, provider);
-      const token = GoogleAuthProvider.credentialFromResult(result)?.accessToken;
-      if (!token) throw new Error('Drive authorization unavailable.');
-      return { token, apiKey: config.apiKey, appId: config.messagingSenderId ?? '188456451809' };
+      return authorizeDriveFiles();
     },
+    authorizeContractDrive: authorizeDriveFiles,
     async exportProduction() {
       return createProductionBackup(await productionDocuments());
     },
@@ -503,6 +510,25 @@ export async function connectPlan({ sandbox = false } = {}) {
       if (result.unchanged) return true;
       transaction.set(reference, result.details);
       transaction.set(doc(historyRef(id, gig.historyVersion), eventId), historyEntry({ type: 'task', text: result.text }));
+      return true;
+    }),
+    updateGigContract: (id, field, link, remove, eventId) => runTransaction(database, async transaction => {
+      const reference = planningRef(id);
+      const [gigSnapshot, detailsSnapshot] = await Promise.all([
+        transaction.get(dataDoc('gigs', id)), transaction.get(reference),
+      ]);
+      const gig = gigSnapshot.data();
+      if (!gig) return false;
+      const current = detailsSnapshot.data() ?? {};
+      const change = changeGigContract(current, field, link, remove);
+      if (!change) return true;
+      if (detailsSnapshot.exists()) {
+        transaction.update(reference, { [field]: change.value, revision: current.revision + 1 });
+      } else {
+        const { details } = preparePlanning({ [field]: change.value });
+        transaction.set(reference, details);
+      }
+      transaction.set(doc(historyRef(id, gig.historyVersion), eventId), historyEntry({ type: 'details', text: change.text }));
       return true;
     }),
     addGigNote: (id, eventId, type, text) => runTransaction(database, async transaction => {

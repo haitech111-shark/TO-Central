@@ -18,6 +18,21 @@ export function prepareDrivePicker() {
   return pickerReady;
 }
 
+export async function chooseDriveFolder({ token, apiKey, appId }, title) {
+  await prepareDrivePicker();
+  const picker = window.google.picker;
+  return new Promise((resolve, reject) => {
+    const view = new picker.DocsView(picker.ViewId.FOLDERS).setIncludeFolders(true).setSelectFolderEnabled(true);
+    new picker.PickerBuilder().addView(view).setAppId(appId).setDeveloperKey(apiKey)
+      .setOAuthToken(token).setOrigin(location.origin).setTitle(title)
+      .setCallback(result => {
+        if (result.action === picker.Action.PICKED) resolve(result.docs[0]?.id ?? null);
+        if (result.action === picker.Action.CANCEL) resolve(null);
+        if (result.action === picker.Action.ERROR) reject(new Error('Google Picker returned an error.'));
+      }).build().setVisible(true);
+  });
+}
+
 export function connectBackupDrive({ token, apiKey, appId }) {
   async function request(url, options = {}) {
     const response = await fetch(url, { ...options, headers: { ...options.headers, Authorization: 'Bearer ' + token } });
@@ -35,20 +50,6 @@ export function connectBackupDrive({ token, apiKey, appId }) {
       if (!nextPageToken) return files;
       parameters.set('pageToken', nextPageToken);
     } while (true);
-  }
-
-  function chooseFolder() {
-    const picker = window.google.picker;
-    return new Promise((resolve, reject) => {
-      const view = new picker.DocsView(picker.ViewId.FOLDERS).setIncludeFolders(true).setSelectFolderEnabled(true);
-      new picker.PickerBuilder().addView(view).setAppId(appId).setDeveloperKey(apiKey)
-        .setOAuthToken(token).setOrigin(location.origin).setTitle('Ordner 22_Backups auswählen')
-        .setCallback(result => {
-          if (result.action === picker.Action.PICKED) resolve(result.docs[0]?.id);
-          if (result.action === picker.Action.CANCEL) resolve(null);
-          if (result.action === picker.Action.ERROR) reject(new Error('Google Picker returned an error.'));
-        }).build().setVisible(true);
-    });
   }
 
   async function openFolder(id) {
@@ -72,5 +73,5 @@ export function connectBackupDrive({ token, apiKey, appId }) {
     };
   }
 
-  return { chooseFolder, openFolder };
+  return { chooseFolder: () => chooseDriveFolder({ token, apiKey, appId }, 'Ordner 22_Backups auswählen'), openFolder };
 }
