@@ -444,5 +444,15 @@ for (const scope of ['', `sandboxData/${newGeneration}/`]) {
   await request('POST', ':commit', member, answer({ [bobAddress]: [date] }), 403);
   await request('POST', ':commit', bob, answer({ [voterAddress]: [date] }), 403);
   await request('POST', ':commit', member, answer({ [voterAddress]: [date] }), 200);
+  const rename = { writes: [{ update: { name, fields: fields({ title: 'Probe im Juli', revision: 3 }) },
+    updateMask: { fieldPaths: ['title', 'revision'] } }] };
+  await request('POST', ':commit', member, rename, 403);
+  await request('POST', ':commit', organization, rename, 200);
+  const renamed = await request('GET', pollPath, member, undefined, 200);
+  assert.equal(renamed.fields.title.stringValue, 'Probe im Juli');
+  assert.equal(renamed.fields.votes.mapValue.fields[voterAddress].arrayValue.values[0].stringValue, date);
+  await request('DELETE', pollPath, member, undefined, 403);
+  await request('DELETE', pollPath, organization, undefined, 200);
+  await request('GET', pollPath, organization, undefined, 404);
 }
 console.log('Production and sandbox rules verified, including rehearsal poll access and votes.');

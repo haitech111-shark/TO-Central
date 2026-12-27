@@ -90,7 +90,7 @@ export function createRehearsalView({ cloud, account, organizer, sandbox, html }
 
   function drawEditor() {
     page('Probenumfrage erstellen', `<form class="gig-detail-panel">
-      <label>Titel<input name="title" maxlength="120" required value="${html(draft.title)}"></label>
+      <label>Name der Probenumfrage<input name="title" maxlength="120" required value="${html(draft.title)}"></label>
       <label>Zeitraum auswählen<select name="mode">
         <option value="month"${draft.mode === 'month' ? ' selected' : ''}>Ganzer Monat</option>
         <option value="range"${draft.mode === 'range' ? ' selected' : ''}>Eigener Zeitraum</option>
@@ -141,6 +141,10 @@ export function createRehearsalView({ cloud, account, organizer, sandbox, html }
     }
     const showPreview = sandbox && organizer;
     page(poll.title, `${organizer ? `<section class="gig-detail-panel">
+      <div class="actions">
+        <button type="button" data-rename-poll${busy ? ' disabled' : ''}>Umbenennen</button>
+        <button type="button" class="danger" data-delete-poll${busy ? ' disabled' : ''}>Probenumfrage löschen</button>
+      </div>
       <label>Kommentar zur WhatsApp-Nachricht (optional)
         <textarea name="shareComment" rows="2" maxlength="1000">${html(shareComment)}</textarea></label>
       <div class="actions" data-rehearsal-share></div></section>` : ''}
@@ -170,7 +174,32 @@ export function createRehearsalView({ cloud, account, organizer, sandbox, html }
           <p>${names.length ? html(names.join(', ')) : 'Noch keine Zusagen'}${simulated ? ' <small>(Vorschau)</small>' : ''}</p></li>`;
       }).join('')}</ul>
       ${canVote ? `<button class="primary" type="submit"${busy ? ' disabled' : ''}>Antwort speichern</button>` : ''}</form>`);
-    if (organizer) bindSharing(poll);
+    if (organizer) {
+      bindSharing(poll);
+      target.querySelector('[data-rename-poll]').onclick = () => {
+        const title = window.prompt('Name der Probenumfrage', poll.title)?.trim();
+        if (!title || title === poll.title) return;
+        if (title.length > 120) {
+          status = 'Der Name darf höchstens 120 Zeichen lang sein.';
+          draw();
+          return;
+        }
+        void perform(async () => {
+          if (!await cloud.renameRehearsalPoll(poll.id, title, poll.title)) {
+            throw new Error('Die Umfrage wurde inzwischen geändert. Prüfe den aktuellen Namen und versuche es erneut.');
+          }
+          return 'Der Name wurde gespeichert.';
+        }, 'Der Name konnte nicht gespeichert werden.');
+      };
+      target.querySelector('[data-delete-poll]').onclick = () => {
+        if (!window.confirm(`„${poll.title}“ samt allen Antworten endgültig löschen?`)) return;
+        void perform(async () => {
+          await cloud.deleteRehearsalPoll(poll.id);
+          location.hash = '#umfragen';
+          return 'Die Probenumfrage wurde gelöscht.';
+        }, 'Die Probenumfrage konnte nicht gelöscht werden.');
+      };
+    }
     const form = target.querySelector('form');
     form.onchange = event => {
       const control = event.target;

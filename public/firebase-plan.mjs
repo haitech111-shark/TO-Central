@@ -207,6 +207,16 @@ export async function connectPlan({ sandbox = false } = {}) {
         return true;
       });
     },
+    renameRehearsalPoll(id, title, expectedTitle) {
+      return runTransaction(database, async transaction => {
+        const reference = dataDoc('rehearsalPolls', id);
+        const poll = (await transaction.get(reference)).data();
+        if (!poll || poll.title !== expectedTitle) return false;
+        transaction.update(reference, { title, revision: poll.revision + 1 });
+        return true;
+      });
+    },
+    deleteRehearsalPoll: id => deleteDoc(dataDoc('rehearsalPolls', id)),
     saveRehearsalVote(id, dates, expected) {
       const email = auth.currentUser.email.toLowerCase();
       return runTransaction(database, async transaction => {

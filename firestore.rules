@@ -504,6 +504,11 @@ service cloud.firestore {
       allow get, list: if areaAllowed('booking') || (bandMember() && listedVoter());
       allow create: if areaAllowed('booking') && validRehearsal();
       allow update: if bandMember() && listedVoter() && validRehearsalVote();
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'revision'])
+        && request.resource.data.title is string && request.resource.data.title.size() > 0
+        && request.resource.data.title.size() <= 120 && request.resource.data.revision == resource.data.revision + 1
+        && areaAllowed('booking');
+      allow delete: if areaAllowed('booking');
     }
 
     function backupOperator() {
@@ -985,6 +990,11 @@ service cloud.firestore {
         allow get, list: if sandboxActive() && (areaAllowed('booking') || (bandMember() && listedVoter()));
         allow create: if sandboxActive() && (areaAllowed('booking') && validRehearsal());
         allow update: if sandboxActive() && (bandMember() && listedVoter() && validRehearsalVote());
+        allow update: if sandboxActive() && (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'revision'])
+          && request.resource.data.title is string && request.resource.data.title.size() > 0
+          && request.resource.data.title.size() <= 120 && request.resource.data.revision == resource.data.revision + 1
+          && areaAllowed('booking'));
+        allow delete: if sandboxActive() && (areaAllowed('booking'));
       }
     }
     // END GENERATED SANDBOX RULES
