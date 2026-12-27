@@ -1,5 +1,6 @@
 import { defaultGigTaxRates, euroCents, validGigTaxRate } from './gig-finances.mjs';
 import { gigPlayTimeLabels, validGigPlayTimes } from './gig-play-times.mjs';
+import { gigContractFields, isContractLink, splitContractLinks } from './gig-contracts.mjs';
 
 export const gigStatuses = Object.freeze({
   inquiry: 'Anfrage',
@@ -72,6 +73,13 @@ export function preparePlanning(values, existing = {}) {
     if (value !== (existing[field] ?? '')) changes.push(`${label}: ${existing[field] || '–'} → ${value || '–'}`);
   }
   const technologyNet = (values.technologyNet ?? existing.technologyNet ?? '').trim();
+  for (const [field, label] of Object.entries(gigContractFields)) {
+    const links = [...new Set(splitContractLinks(values[field] ?? existing[field]))];
+    const value = links.join('\n');
+    if (value.length > 4000 || links.some(link => !isContractLink(link))) return { error: 'contract-link' };
+    if (value || existing[field] !== undefined) details[field] = value;
+    if (value !== (existing[field] ?? '')) changes.push(`Verträge – ${label}: Zuordnung geändert (${links.length}).`);
+  }
   if ((details.price && details.price !== (existing.price ?? '') && euroCents(details.price) === undefined)
     || (technologyNet && euroCents(technologyNet) === undefined)) return { error: 'amount' };
   if (technologyNet || existing.technologyNet !== undefined) details.technologyNet = technologyNet;

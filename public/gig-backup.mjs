@@ -1,5 +1,6 @@
 import { gigStatuses, manualGigTasks, planningFields, prepareGig } from './gigs.mjs';
 import { defaultGigTaxRates, euroCents, validGigTaxRate } from './gig-finances.mjs';
+import { gigContractFields, isContractLink, splitContractLinks } from './gig-contracts.mjs';
 
 const format = 'to-central-gigs';
 const eventTypes = new Set(['status', 'gig', 'note', 'dictated', 'details', 'task']);
@@ -44,6 +45,14 @@ export function readGigBackup(value) {
       return [field, fieldValue];
     }));
     const { technologyNet, systemInPlace } = record.details;
+    for (const field of Object.keys(gigContractFields)) {
+      const value = record.details[field];
+      if (value === undefined) continue;
+      if (!validText(value, 4000) || splitContractLinks(value).some(link => !isContractLink(link))) {
+        throw new Error('Invalid contract link.');
+      }
+      details[field] = value;
+    }
     if (technologyNet !== undefined) {
       if (!validText(technologyNet, 400) || (technologyNet && euroCents(technologyNet) === undefined)) {
         throw new Error('Invalid technology cost.');

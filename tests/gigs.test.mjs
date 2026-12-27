@@ -64,6 +64,17 @@ test('planning stores one or more addresses per field and validates each address
   assert.equal(preparePlanning({ ...details, billingEmails: '' }, details).details.billingEmails, '');
 });
 
+test('sent and signed contracts remain separate and history omits links', () => {
+  const sent = 'https://drive.google.com/file/d/sent/view?resourcekey=token';
+  const signed = 'https://drive.google.com/file/d/signed/view';
+  const { details, changes } = preparePlanning({ sentContracts: `${sent}\n${sent}`, signedContracts: signed });
+  assert.equal(details.sentContracts, sent);
+  assert.equal(details.signedContracts, signed);
+  assert.ok(changes.every(change => !change.includes('https:')));
+  assert.equal(preparePlanning({ ...details, signedContracts: '' }, details).details.signedContracts, '');
+  assert.equal(preparePlanning({ sentContracts: 'https://drive.google.com.example.test/file/d/sent/view' }).error, 'contract-link');
+});
+
 test('gig finance amounts are converted in the correct direction with German currency input', () => {
   const normalize = value => value.replace(/\s/g, ' ');
   assert.equal(euroCents('1.234,56 EUR'), 123456);

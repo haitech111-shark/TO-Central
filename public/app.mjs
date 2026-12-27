@@ -3,6 +3,7 @@ import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overv
 import { makeOverviewPdf } from './overview-pdf.mjs';
 import { changeGigChecklist, gigChecklist, gigPollAccepted, gigStatuses, prepareGig, preparePlanning, planningFields, planningEmailFields, splitPlanningEmails, statusHistory, nextGigAction } from './gigs.mjs';
 import { defaultGigTaxRates, gigAmounts } from './gig-finances.mjs';
+import { gigContractFields, isContractLink, splitContractLinks } from './gig-contracts.mjs';
 import { gigPlayDays, gigPlayTimeLabels } from './gig-play-times.mjs';
 import { calendarTarget, needsCalendarSync, removeGigCalendarEvents, syncCalendarEvent } from './gig-calendar.mjs';
 import { googleCalendar } from './google-calendar.mjs';
@@ -1447,6 +1448,15 @@ function renderPlanningGig(gig) {
       <div><dt>Kosten Technik</dt><dd>${amountPair(details.technologyNet, technologyTaxRate, 'net')}</dd></div>
       <div><dt>Anlage steht</dt><dd>${details.systemInPlace ? 'Ja' : 'Nein'}</dd></div>
     </dl>${planningData ? button('Planungsdaten bearbeiten', 'gig-planning-edit') : ''}</section>
+    ${planningData ? `<section class="gig-detail-panel"><h2>Verträge</h2><dl class="gig-detail-grid">
+      ${Object.entries(gigContractFields).map(([field, label]) => {
+        const links = splitContractLinks(details[field]).filter(isContractLink);
+        const list = links.map((link, index) => sandboxMode
+          ? `<li>Beispielvertrag ${index + 1}</li>`
+          : `<li><a href="${html(link)}" target="_blank" rel="noopener noreferrer">Vertrag ${index + 1} in Drive öffnen</a></li>`);
+        return `<div><dt>${label}</dt><dd>${list.length ? `<ul>${list.join('')}</ul>` : '–'}</dd></div>`;
+      }).join('')}
+    </dl>${button('Verträge zuordnen', 'gig-contracts-edit')}</section>` : ''}
     <section class="gig-detail-panel"><h2>Nächste Aktion</h2><p>${html(details.nextAction || nextGigAction[gig.status])}</p></section>
     ${planningData ? renderGigChecklist(gig, details) : ''}
     <section class="gig-detail-panel"><div class="panel-heading"><h2>Historie</h2>${planningData ? `<div class="actions">
@@ -1610,12 +1620,16 @@ function openGigBackup() {
   };
 }
 
-function editGigPlanning(gig) {
+function editGigPlanning(gig, contractsOnly = false) {
   if (!planningData) return;
   const account = user;
   const existing = planningData.details;
   const eventId = id();
-  form('Planungsdaten bearbeiten', `${Object.entries(planningFields).filter(([field]) => field !== 'price')
+  const contractFields = `<p>Füge pro Vertrag einen Google-Drive-Link ein, jeweils einen pro Zeile.</p>
+    ${Object.entries(gigContractFields).map(([field, label]) =>
+      `<label>${label}<textarea name="${field}" maxlength="4000" rows="3">${html(existing[field] ?? '')}</textarea></label>`).join('')}`;
+  form(contractsOnly ? 'Verträge zuordnen' : 'Planungsdaten bearbeiten',
+    contractsOnly ? contractFields : `${Object.entries(planningFields).filter(([field]) => field !== 'price')
     .map(([field, label]) => Object.hasOwn(planningEmailFields, field)
       ? `<label>${label}<textarea name="${field}" inputmode="email" maxlength="400" rows="1">${html(splitPlanningEmails(existing[field]).join('\n'))}</textarea>
           <small>Mehrere Adressen mit Komma oder je Zeile eingeben.</small></label>`
@@ -1627,10 +1641,13 @@ function editGigPlanning(gig) {
     <label>Umsatzsteuer auf die Technikkosten (%)<input name="technologyTaxRate" inputmode="decimal" required
       value="${html((existing.technologyTaxRate ?? defaultGigTaxRates.technologyTaxRate).toLocaleString('de-DE'))}"></label>
     <label class="checkbox"><input type="checkbox" name="systemInPlace"${existing.systemInPlace ? ' checked' : ''}> Anlage steht</label>`, async values => {
-    const { details, changes, error } = preparePlanning({ ...Object.fromEntries(values), systemInPlace: values.has('systemInPlace') }, existing);
+    const input = contractsOnly ? { ...existing, ...Object.fromEntries(values) }
+      : { ...Object.fromEntries(values), systemInPlace: values.has('systemInPlace') };
+    const { details, changes, error } = preparePlanning(input, existing);
     if (error === 'amount') throw new Error('Bitte gib einen gültigen Eurobetrag ein, zum Beispiel 1.250,50.');
     if (error === 'tax-rate') throw new Error('Bitte gib einen Steuersatz von 0 bis 100 % mit höchstens zwei Nachkommastellen ein.');
     if (error === 'email') throw new Error('Bitte prüfe die Kunden- und Rechnungs-E-Mail-Adressen.');
+    if (error === 'contract-link') throw new Error('Bitte gib pro Zeile einen gültigen Google-Drive-Dateilink ein. Jedes Feld darf bis zu 4.000 Zeichen enthalten.');
     if (error) throw new Error('Bitte prüfe die Länge der Angaben.');
     if (!changes.length) return;
     if (user !== account) return false;
@@ -1645,7 +1662,7 @@ function editGigPlanning(gig) {
       planningData = data;
       refreshGigBoard();
     }
-    message('Planungsdaten gespeichert.');
+    message(contractsOnly ? 'Vertragszuordnung gespeichert.' : 'Planungsdaten gespeichert.');
   });
   dialog.dataset.area = 'gigs';
 }
@@ -2367,12 +2384,15 @@ app.addEventListener('click', event => {
       break;
     }
     case 'gig-planning-edit':
+    case 'gig-contracts-edit':
     case 'gig-note':
     case 'gig-note-edit':
     case 'gig-dictation': {
       const gig = gigs?.find(item => item.id === control.closest('[data-gig-id]')?.dataset.gigId);
       if (!gig || currentPage !== 'booking') break;
-      if (control.dataset.action === 'gig-planning-edit') editGigPlanning(gig);
+      if (['gig-planning-edit', 'gig-contracts-edit'].includes(control.dataset.action)) {
+        editGigPlanning(gig, control.dataset.action === 'gig-contracts-edit');
+      }
       else if (control.dataset.action === 'gig-note-edit') {
         const entryId = control.closest('[data-history-id]')?.dataset.historyId;
         const note = planningData?.history.find(entry => entry.id === entryId);

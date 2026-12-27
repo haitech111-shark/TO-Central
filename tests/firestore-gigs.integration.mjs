@@ -409,11 +409,13 @@ for (const scope of ['', `sandboxData/${newGeneration}/`]) {
   }] }, 200);
   assert.equal((await request('GET', scope + 'gigs/multi', member, undefined, 200)).fields.status.stringValue, 'accepted');
   const financials = { ...privateDetails, technologyNet: '450,00', priceTaxRate: 7, technologyTaxRate: 19, systemInPlace: true,
-    customerEmails: 'contact@example.test, office@example.test', billingEmails: 'billing@example.test' };
+    customerEmails: 'contact@example.test, office@example.test', billingEmails: 'billing@example.test',
+    sentContracts: 'https://drive.google.com/file/d/sent/view', signedContracts: 'https://drive.google.com/file/d/signed/view' };
   await request('PATCH', scope + 'gigPlanning/multi', member, financials, 403);
   await request('PATCH', scope + 'gigPlanning/multi', organization, { ...financials, priceTaxRate: -1 }, 403);
   await request('PATCH', scope + 'gigPlanning/multi', organization, { ...financials, systemInPlace: 'true' }, 403);
   await request('PATCH', scope + 'gigPlanning/multi', organization, { ...financials, customerEmails: ['contact@example.test'] }, 403);
+  await request('PATCH', scope + 'gigPlanning/multi', organization, { ...financials, signedContracts: ['not a string'] }, 403);
   await request('PATCH', scope + 'gigPlanning/multi', organization, financials, 200);
   await request('GET', scope + 'gigPlanning/multi', member, undefined, 403);
   assert.equal((await request('GET', scope + 'gigPlanning/multi', organization, undefined, 200)).fields.technologyNet.stringValue, '450,00');
