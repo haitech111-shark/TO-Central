@@ -11,7 +11,7 @@ if (start < 0 || finish < 0) throw new Error('Missing sandbox rule boundaries.')
 const blocks = source.slice(0, start).split(/(?=^    (?:match|function) )/m);
 const headings = [
   'match /plannerPresence/', 'match /plannerState/', 'function currentEditor(',
-  'match /gigSettings/pollParticipants', 'match /gigDeletion/', 'match /gigPolls/', 'match /gigs/',
+  'match /gigSettings/pollParticipants', 'match /gigSettings/contractFolders', 'match /gigDeletion/', 'match /gigPolls/', 'match /gigs/',
   'match /gigPlanning/', 'match /plans/band', 'match /rehearsalPolls/',
 ];
 const copies = headings.map(heading => {

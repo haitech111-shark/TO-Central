@@ -1,8 +1,9 @@
 import { readPlan } from './planner.mjs';
+import { validContractFolders } from './gig-contracts.mjs';
 
 const format = 'to-central-production';
 export const backupTimestampFields = ['createdAt', 'completedAt', 'pollCreatedAt'];
-const validPath = /^(plans\/band|gigSettings\/(calendars|pollParticipants)|(gigs|gigPlanning|gigPolls|rehearsalPolls)\/[^/]+|gigPlanning\/[^/]+\/history\/[^/]+|gigPolls\/[^/]+\/reasons\/[^/]+)$/;
+const validPath = /^(plans\/band|gigSettings\/(calendars|pollParticipants|contractFolders)|(gigs|gigPlanning|gigPolls|rehearsalPolls)\/[^/]+|gigPlanning\/[^/]+\/history\/[^/]+|gigPolls\/[^/]+\/reasons\/[^/]+)$/;
 
 export function readProductionBackup(value) {
   if (value?.format !== format || value.version !== 1 || !Array.isArray(value.documents)) {
@@ -15,6 +16,7 @@ export function readProductionBackup(value) {
       throw new Error('Invalid production backup document.');
     }
     if (path === 'plans/band') readPlan(JSON.parse(data.plan));
+    if (path === 'gigSettings/contractFolders' && !validContractFolders(data)) throw new Error('Invalid contract folders.');
     if (path.startsWith('gigs/') && ('historyVersion' in data || 'calendarSync' in data)) throw new Error('Invalid gig runtime state.');
     for (const field of backupTimestampFields) {
       if (data[field] != null && (!Number.isFinite(data[field])

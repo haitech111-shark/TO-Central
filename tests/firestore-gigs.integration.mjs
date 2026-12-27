@@ -427,6 +427,14 @@ for (const scope of ['', `sandboxData/${newGeneration}/`]) {
 }
 for (const scope of ['', `sandboxData/${newGeneration}/`]) {
   const pollPath = scope + 'rehearsalPolls/july';
+  const contractSettings = scope + 'gigSettings/contractFolders';
+  const folders = { sentContracts: { id: 'sent-folder', name: 'Sent' }, signedContracts: { id: 'signed-folder', name: 'Signed' } };
+  await request('PATCH', contractSettings, organization, folders, 403);
+  await request('PATCH', contractSettings, admin, { ...folders, signedContracts: folders.sentContracts }, 403);
+  await request('PATCH', contractSettings, admin, folders, 200);
+  await request('GET', contractSettings, member, undefined, 403);
+  const savedFolders = await request('GET', contractSettings, organization, undefined, 200);
+  assert.equal(savedFolders.fields.signedContracts.mapValue.fields.id.stringValue, 'signed-folder');
   const name = prefix + '/' + pollPath;
   const date = '2027-07-07';
   const rehearsal = { title: 'Probe', start: '2027-07-01', end: '2027-07-31',

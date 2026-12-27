@@ -10,7 +10,7 @@ import { readPlan } from './planner.mjs';
 import { needsCalendarSync } from './gig-calendar.mjs';
 import { calendarEventsScope } from './google-calendar.mjs';
 import { changeGigChecklist, preparePlanning, statusHistory } from './gigs.mjs';
-import { changeGigContract } from './gig-contracts.mjs';
+import { changeGigContract, sandboxContractFolder, validContractFolders } from './gig-contracts.mjs';
 import { changePoll, createPoll, pollSlot, sameGigDates } from './gig-poll.mjs';
 import { sandboxGig, sandboxHistory, sandboxPlanning, sandboxPoll, sandboxReason } from './sandbox.mjs';
 import { backupTimestampFields, createProductionBackup, readProductionBackup } from './production-backup.mjs';
@@ -61,6 +61,7 @@ export async function connectPlan({ sandbox = false } = {}) {
   }
   const accessReference = doc(database, 'appSettings', 'areaAccess');
   const pollSettings = () => dataDoc('gigSettings', 'pollParticipants');
+  const contractSettings = () => dataDoc('gigSettings', 'contractFolders');
   const leaseMs = 90000;
   const fresh = record => record?.updatedAt?.toMillis() > Date.now() - leaseMs;
   const historyEntry = data => ({ ...data, author: auth.currentUser.uid,
@@ -109,14 +110,18 @@ export async function connectPlan({ sandbox = false } = {}) {
       queued++;
       if (queued >= 80) await flush();
     }
-    const [setlist, gigs, settings, rehearsals] = await Promise.all([
+    const [setlist, gigs, settings, rehearsals, contractFolders] = await Promise.all([
       getDocFromServer(doc(database, 'plans', 'band')),
       getDocsFromServer(collection(database, 'gigs')),
       getDocFromServer(doc(database, 'gigSettings', 'pollParticipants')),
       getDocsFromServer(collection(database, 'rehearsalPolls')),
+      getDocFromServer(doc(database, 'gigSettings', 'contractFolders')),
     ]);
     if (setlist.exists()) await stage(['plans', 'band'], setlist.data());
     if (settings.exists()) await stage(['gigSettings', 'pollParticipants'], settings.data());
+    if (contractFolders.exists()) await stage(['gigSettings', 'contractFolders'], Object.fromEntries(
+      Object.keys(contractFolders.data()).map(field => [field, sandboxContractFolder(field)]),
+    ));
     for (const rehearsal of rehearsals.docs) await stage(['rehearsalPolls', rehearsal.id], rehearsal.data());
     for (const [index, record] of gigs.docs.entries()) {
       report(index, gigs.size);
@@ -154,12 +159,13 @@ export async function connectPlan({ sandbox = false } = {}) {
       if (!snapshot.exists()) return;
       records.set(path, packBackupDocument(snapshot.data()));
     }
-    const [setlist, gigs, participants, calendars, rehearsals] = await Promise.all([
+    const [setlist, gigs, participants, calendars, rehearsals, contractFolders] = await Promise.all([
       getDocFromServer(planReference()), getDocsFromServer(dataCollection('gigs')),
       getDocFromServer(pollSettings()), getDocFromServer(calendarRef()),
       getDocsFromServer(dataCollection('rehearsalPolls')),
+      getDocFromServer(contractSettings()),
     ]);
-    for (const snapshot of [setlist, participants, calendars]) include(snapshot);
+    for (const snapshot of [setlist, participants, calendars, contractFolders]) include(snapshot);
     for (const rehearsal of rehearsals.docs) include(rehearsal);
     for (const gig of gigs.docs) {
       const { historyVersion, calendarSync } = gig.data();
@@ -251,12 +257,30 @@ export async function connectPlan({ sandbox = false } = {}) {
       return authorizeDriveFiles();
     },
     authorizeContractDrive: authorizeDriveFiles,
+    watchContractFolders(callback, error) {
+      return onSnapshot(contractSettings(), { includeMetadataChanges: true }, snapshot => {
+        if (!snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites) callback(snapshot.data() ?? {});
+      }, error);
+    },
+    readContractFolders: async () => (await getDocFromServer(contractSettings())).data() ?? {},
+    saveContractFolder(field, folder, expectedId) {
+      return runTransaction(database, async transaction => {
+        const reference = contractSettings();
+        const current = (await transaction.get(reference)).data() ?? {};
+        if (current[field]?.id !== expectedId) return false;
+        const next = { ...current, [field]: folder };
+        if (!validContractFolders(next)) throw new Error('Separate valid Drive folders are required.', { cause: 'contract-config' });
+        transaction.set(reference, next);
+        return true;
+      });
+    },
     async exportProduction() {
       return createProductionBackup(await productionDocuments());
     },
     async restoreProduction(backup) {
       const next = readProductionBackup(backup);
       const current = await productionDocuments(true);
+      if (!next.has('gigSettings/contractFolders')) current.delete('gigSettings/contractFolders');
       const paths = [...new Set([...current.keys(), ...next.keys()])];
       if (paths.length >= 500) throw new Error('This backup exceeds the atomic restore limit of 499 data documents.');
       await runTransaction(database, async transaction => {

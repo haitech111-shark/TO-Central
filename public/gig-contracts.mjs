@@ -3,6 +3,19 @@ export const gigContractFields = Object.freeze({
   signedContracts: 'Unterschrieben zurück',
 });
 
+export function validContractFolders(folders) {
+  return folders && typeof folders === 'object' && !Array.isArray(folders)
+    && Object.entries(folders).every(([field, folder]) => Object.hasOwn(gigContractFields, field)
+      && folder && Object.keys(folder).length === 2
+      && typeof folder.id === 'string' && /^[\w-]{1,200}$/.test(folder.id)
+      && typeof folder.name === 'string' && folder.name.length > 0 && folder.name.length <= 255)
+    && (!folders.sentContracts || folders.sentContracts.id !== folders.signedContracts?.id);
+}
+
+export function sandboxContractFolder(field) {
+  return { id: 'example-' + field, name: field === 'sentContracts' ? 'Gesendete Verträge (Test)' : 'Unterschriebene Verträge (Test)' };
+}
+
 export function splitContractLinks(value = '') {
   return value.split(/\r?\n/).map(link => link.trim()).filter(Boolean);
 }

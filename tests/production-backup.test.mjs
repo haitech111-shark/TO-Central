@@ -4,6 +4,8 @@ import { createProductionBackup, readProductionBackup } from '../public/producti
 
 test('production backups round-trip private gig history and open and completed polls', () => {
   const documents = new Map([
+    ['gigSettings/contractFolders', { sentContracts: { id: 'folder-1', name: 'Gesendet' },
+      signedContracts: { id: 'folder-2', name: 'Unterschrieben' } }],
     ['plans/band', { revision: 1, plan: JSON.stringify({ version: 1, id: 'band', sets: [],
       songs: [{ id: 'medley', title: '90er Medley', marking: 'red', durationMinutes: 6.5,
         gemaEntries: [{ title: 'First track', artist: 'First artist' }, { title: 'Second track', artist: 'Second artist' }] }],

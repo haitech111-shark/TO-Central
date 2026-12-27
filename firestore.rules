@@ -118,6 +118,22 @@ service cloud.firestore {
         && request.resource.data.inquiries != request.resource.data.confirmed;
     }
 
+    match /gigSettings/contractFolders {
+      function validFolder(folder) {
+        return folder is map && folder.keys().hasOnly(['id', 'name'])
+          && folder.id is string && folder.id.matches('[a-zA-Z0-9_-]{1,200}')
+          && folder.name is string && folder.name.size() > 0 && folder.name.size() <= 255;
+      }
+
+      allow get: if areaAllowed('booking');
+      allow create, update: if membershipAdmin()
+        && request.resource.data.keys().hasOnly(['sentContracts', 'signedContracts'])
+        && (!('sentContracts' in request.resource.data) || validFolder(request.resource.data.sentContracts))
+        && (!('signedContracts' in request.resource.data) || validFolder(request.resource.data.signedContracts))
+        && (!request.resource.data.keys().hasAll(['sentContracts', 'signedContracts'])
+          || request.resource.data.sentContracts.id != request.resource.data.signedContracts.id);
+    }
+
     match /gigSettings/pollParticipants {
       allow get: if areaAllowed('booking');
       allow create, update: if membershipAdmin() && request.resource.data.keys().hasOnly(['participants'])
@@ -556,7 +572,7 @@ service cloud.firestore {
       }
     }
     match /gigSettings/{setting} {
-      allow write: if setting in ['calendars', 'pollParticipants'] && restoringProductionBackup();
+      allow write: if setting in ['calendars', 'pollParticipants', 'contractFolders'] && restoringProductionBackup();
     }
     match /rehearsalPolls/{id} {
       allow write: if restoringProductionBackup();
@@ -620,6 +636,22 @@ service cloud.firestore {
         allow get: if sandboxActive() && (areaAllowed('booking'));
         allow create, update: if sandboxActive() && (membershipAdmin() && request.resource.data.keys().hasOnly(['participants'])
           && request.resource.data.participants is map && request.resource.data.participants.size() <= 50);
+      }
+
+      match /gigSettings/contractFolders {
+        function validFolder(folder) {
+          return folder is map && folder.keys().hasOnly(['id', 'name'])
+            && folder.id is string && folder.id.matches('[a-zA-Z0-9_-]{1,200}')
+            && folder.name is string && folder.name.size() > 0 && folder.name.size() <= 255;
+        }
+
+        allow get: if sandboxActive() && (areaAllowed('booking'));
+        allow create, update: if sandboxActive() && (membershipAdmin()
+          && request.resource.data.keys().hasOnly(['sentContracts', 'signedContracts'])
+          && (!('sentContracts' in request.resource.data) || validFolder(request.resource.data.sentContracts))
+          && (!('signedContracts' in request.resource.data) || validFolder(request.resource.data.signedContracts))
+          && (!request.resource.data.keys().hasAll(['sentContracts', 'signedContracts'])
+            || request.resource.data.sentContracts.id != request.resource.data.signedContracts.id));
       }
 
       match /gigDeletion/{id} {
