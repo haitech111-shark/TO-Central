@@ -14,11 +14,11 @@ test('a calendar period includes its endpoints and defaults to weekdays', () => 
 
 test('the result message contains only unanimous dates with weekdays', () => {
   const dates = ['2027-07-01', '2027-07-02', '2027-07-03'];
-  const poll = { dates, voters: ['anna', 'tim'], participants: { anna: 'Anna', tim: 'Tim' },
+  const poll = { title: 'Probe im Juli', dates, voters: ['anna', 'tim'], participants: { anna: 'Anna', tim: 'Tim' },
     votes: { anna: dates } };
   assert.equal(rehearsalResultShareText(poll), '');
   poll.votes.tim = [dates[0], dates[2]];
-  assert.equal(rehearsalResultShareText(poll), 'Donnerstag, 01.07.2027\nSamstag, 03.07.2027');
+  assert.equal(rehearsalResultShareText(poll), 'Ergebnis Probe im Juli:\nDonnerstag, 01.07.2027\nSamstag, 03.07.2027');
 });
 
 test('only selected dates enter the poll and unanimity requires every participant', () => {

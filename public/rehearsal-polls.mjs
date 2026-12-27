@@ -48,8 +48,9 @@ export function rehearsalDateResult(poll, date) {
 }
 
 export function rehearsalResultShareText(poll) {
-  return poll.dates.filter(date => rehearsalDateResult(poll, date).unanimous)
-    .map(rehearsalDateLabel).join('\n');
+  const dates = poll.dates.filter(date => rehearsalDateResult(poll, date).unanimous)
+    .map(rehearsalDateLabel);
+  return dates.length ? [`Ergebnis ${poll.title}:`, ...dates].join('\n') : '';
 }
 
 export function rehearsalShareText(poll, link, comment = '', reminder = false) {
