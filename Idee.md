@@ -87,6 +87,14 @@ Jedes Bandmitglied kann die **Set-Regie** übernehmen. Pro Auftritt führt eine 
 
 Bei Verbindungsabbruch kann jedes Gerät mit seiner zuletzt verfügbaren Playlist und den heruntergeladenen PDFs weiterspielen. Nach dem Wiederverbinden soll die App den aktuellen Bandstand anzeigen und die Rückkehr in den Folgemodus anbieten.
 
+### PDF-Viewer für Probe und Bühne
+
+- **Mehrseitenansicht:** Der integrierte Viewer zeigt mehrere Seiten eines Lead-Sheets nebeneinander. Auf einem ausreichend großen Bildschirm sollen mindestens drei Seiten gleichzeitig sichtbar sein. Die gewünschte Seitenzahl ist pro Gerät einstellbar. Auf schmalen Displays kann eine einzelne Seite in lesbarer Größe angezeigt werden.
+- **Persönliche Notizen:** Im Probenmodus können Musiker Text, Markierungen und handschriftliche Notizen direkt auf einer PDF-Seite platzieren und bearbeiten. Die App speichert sie pro Person und PDF-Version. Das gilt auch beim Rückgriff auf das gemeinsame `Default`-Sheet. Für den Einsatz außerhalb der App ist eine PDF-Kopie mit den eigenen Notizen denkbar.
+- **Offline auf der Bühne:** Das vorbereitete Auftrittspaket enthält den Viewer, die benötigten Lead-Sheets und die persönlichen Notizen. Mehrseitenansicht und Notizen sollen ohne Internet verfügbar sein, auch beim manuellen Blättern auf einem Gerät mit vorbereitetem Paket. Beim Songwechsel durch die Set-Regie behält jedes Gerät seine Seitenzahl und zeigt die zum jeweiligen Lead-Sheet gehörenden persönlichen Notizen.
+
+Die Abnahme prüft auf einem großen Bildschirm drei Seiten nebeneinander und auf einem Mobilgerät eine lesbare Ansicht. Bei getrennter Internetverbindung müssen das persönliche Lead-Sheet und die zuvor gespeicherten Notizen geöffnet werden können.
+
 ### Lokales Bühnen-WLAN
 
 Der gemeinsame Live-Modus soll auch ohne Internet funktionieren. Dafür ist ein Bühnenrechner mit einem eigenen WLAN-Router vorgesehen. Der Rechner stellt dieselbe Web-App lokal bereit und hält den verbindlichen Stand für den Auftritt. Die Geräte der Band öffnen die lokale Adresse im Browser.
