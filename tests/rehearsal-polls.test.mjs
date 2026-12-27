@@ -1,12 +1,24 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { monthRange, prepareRehearsalPoll, rehearsalDateResult, rehearsalDays, rehearsalShareText } from '../public/rehearsal-polls.mjs';
+import {
+  monthRange, prepareRehearsalPoll, rehearsalDateResult, rehearsalDays,
+  rehearsalResultShareText, rehearsalShareText,
+} from '../public/rehearsal-polls.mjs';
 
 test('a calendar period includes its endpoints and defaults to weekdays', () => {
   assert.deepEqual(monthRange('2028-02'), { start: '2028-02-01', end: '2028-02-29' });
   const days = rehearsalDays('2027-01-29', '2027-02-01');
   assert.deepEqual(days.filter(day => day.defaultSelected).map(day => day.date), ['2027-01-29', '2027-02-01']);
   assert.deepEqual(rehearsalDays('2027-02-30', '2027-03-01'), []);
+});
+
+test('the result message contains only unanimous dates with weekdays', () => {
+  const dates = ['2027-07-01', '2027-07-02', '2027-07-03'];
+  const poll = { dates, voters: ['anna', 'tim'], participants: { anna: 'Anna', tim: 'Tim' },
+    votes: { anna: dates } };
+  assert.equal(rehearsalResultShareText(poll), '');
+  poll.votes.tim = [dates[0], dates[2]];
+  assert.equal(rehearsalResultShareText(poll), 'Donnerstag, 01.07.2027\nSamstag, 03.07.2027');
 });
 
 test('only selected dates enter the poll and unanimity requires every participant', () => {

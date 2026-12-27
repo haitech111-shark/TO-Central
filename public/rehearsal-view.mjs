@@ -1,13 +1,13 @@
-import { monthRange, rehearsalDateResult, rehearsalDays, rehearsalShareText } from './rehearsal-polls.mjs';
+import {
+  monthRange, rehearsalDateLabel as voteDate, rehearsalDateResult, rehearsalDays,
+  rehearsalResultShareText, rehearsalShareText,
+} from './rehearsal-polls.mjs';
 import { gigDateRangeLabel, pollDateLabel } from './gig-poll.mjs';
 import { googleCalendar } from './google-calendar.mjs';
 import { scheduleRehearsal } from './rehearsal-calendar.mjs';
 
 const weekdays = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 const monthFormat = new Intl.DateTimeFormat('de-DE', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-const voteDateFormat = new Intl.DateTimeFormat('de-DE', {
-  weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC',
-});
 
 export function createRehearsalView({ cloud, account, organizer, sandbox, html }) {
   const email = account.email?.toLowerCase();
@@ -286,6 +286,7 @@ export function createRehearsalView({ cloud, account, organizer, sandbox, html }
       const actions = [
         ['In WhatsApp teilen', 'WhatsApp-Vorschau', rehearsalShareText(poll, url, shareComment)],
         ['Erinnerung per WhatsApp teilen', 'Erinnerungsvorschau', rehearsalShareText(poll, url, shareComment, true)],
+        ['Ergebnis per WhatsApp teilen', 'Ergebnisvorschau für WhatsApp', rehearsalResultShareText(poll)],
       ];
       const expanded = new Set([...sharing.querySelectorAll('details[open]')].map(item => item.dataset.preview));
       sharing.innerHTML = actions.filter(([, , text]) => text).map(([label, preview, text]) => sandbox
@@ -334,8 +335,4 @@ export function createRehearsalView({ cloud, account, organizer, sandbox, html }
       draw();
     },
   };
-}
-
-function voteDate(date) {
-  return voteDateFormat.format(new Date(date + 'T00:00:00Z'));
 }

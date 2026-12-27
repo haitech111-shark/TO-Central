@@ -1,5 +1,13 @@
 import { pollDateLabel } from './gig-poll.mjs';
 
+const rehearsalDateFormat = new Intl.DateTimeFormat('de-DE', {
+  weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC',
+});
+
+export function rehearsalDateLabel(date) {
+  return rehearsalDateFormat.format(new Date(date + 'T00:00:00Z'));
+}
+
 function parseDate(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value ?? '')) return undefined;
   const date = new Date(value + 'T00:00:00Z');
@@ -38,6 +46,12 @@ export function rehearsalDateResult(poll, date) {
   const names = poll.voters.filter(email => poll.votes[email]?.includes(date)).map(email => poll.participants[email]);
   return { names, unanimous: poll.voters.length > 0 && names.length === poll.voters.length };
 }
+
+export function rehearsalResultShareText(poll) {
+  return poll.dates.filter(date => rehearsalDateResult(poll, date).unanimous)
+    .map(rehearsalDateLabel).join('\n');
+}
+
 export function rehearsalShareText(poll, link, comment = '', reminder = false) {
   const missing = poll.voters.filter(email => !Object.hasOwn(poll.votes, email))
     .map(email => poll.participants[email]).sort((a, b) => a.localeCompare(b, 'de'));
