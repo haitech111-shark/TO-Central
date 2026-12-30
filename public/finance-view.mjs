@@ -1,5 +1,5 @@
 import { balancesAtDates, bookingAllocations, bookingKind, categoryPath, filterBookings, financeBreakdown,
-  financeCategoryBranch, financeFormatMessage, parseBankExport, parseFinanceAmount, parseFinanceBalance,
+  financeCategoryBranch, financeFormatMessage, financeReportSummary, parseBankExport, parseFinanceAmount, parseFinanceBalance,
   validBookingSplit, validFinanceCategory } from './finances.mjs';
 import { calcMime, financeCalc, financePdf } from './finance-report.mjs';
 
@@ -128,7 +128,11 @@ export function createFinanceView({ cloud, account, sandbox, html, download }) {
       <div class="finance-breakdown">${report.map(direction => `<section class="finance-report-direction">
         <h2>${direction.name}</h2>${direction.groups.length ? direction.groups.map(group => groupDetails(group, group.children)).join('')
           : '<p>Keine passenden Buchungen.</p>'}
-        <p class="finance-report-total">Summe ${direction.name} <b>${money(direction.cents)}</b></p></section>`).join('')}</div>`;
+        <p class="finance-report-total">Summe ${direction.name} <b>${money(direction.cents)}</b></p></section>`).join('')}</div>
+      <section class="finance-report-summary" aria-label="Gesamtübersicht">
+        <dl class="finance-summary">${financeReportSummary(report).map(({ label, cents }) =>
+          `<div><dt>${label}</dt><dd>${money(cents)}</dd></div>`).join('')}</dl>
+      </section>`;
   }
 
   function splitEditor(categories) {

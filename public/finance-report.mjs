@@ -1,3 +1,5 @@
+import { financeReportSummary } from './finances.mjs';
+
 export const calcMime = 'application/vnd.oasis.opendocument.spreadsheet-flat-xml';
 const euro = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
 const xml = value => String(value).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, '').replace(/[&<>"']/g,
@@ -25,6 +27,8 @@ function reportRows(report) {
     }
     rows.push({ depth: 0, label: 'Summe ' + direction.name, heading: true, cents: direction.cents });
   }
+  rows.push({ depth: 0, label: 'Gesamtübersicht', heading: true });
+  rows.push(...financeReportSummary(report).map(entry => ({ ...entry, depth: 0, heading: true })));
   return rows;
 }
 

@@ -177,3 +177,12 @@ export function financeBreakdown(rows, categories, selected = new Set()) {
   return [...directions.values()].map(direction => ({ ...direction, groups: sorted(direction.groups)
     .map(group => ({ ...group, children: sorted(group.children) })) }));
 }
+
+export function financeReportSummary(report) {
+  const [income, expenses] = report;
+  return [
+    { label: 'Summe Einnahmen', cents: income.cents },
+    { label: 'Summe Ausgaben', cents: expenses.cents },
+    { label: 'Gesamtsumme', cents: income.cents + expenses.cents },
+  ];
+}
