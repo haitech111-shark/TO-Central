@@ -1,9 +1,10 @@
 import { readPlan } from './planner.mjs';
 import { validContractFolders } from './gig-contracts.mjs';
+import { validFinanceBalance } from './finances.mjs';
 
 const format = 'to-central-production';
 export const backupTimestampFields = ['createdAt', 'completedAt', 'pollCreatedAt'];
-const validPath = /^(plans\/band|gigSettings\/(calendars|pollParticipants|contractFolders)|finance\/(categories|\d{4}-(0[1-9]|1[0-2]))|(gigs|gigPlanning|gigPolls|rehearsalPolls)\/[^/]+|gigPlanning\/[^/]+\/history\/[^/]+|gigPolls\/[^/]+\/reasons\/[^/]+)$/;
+const validPath = /^(plans\/band|gigSettings\/(calendars|pollParticipants|contractFolders)|finance\/(categories|balance|\d{4}-(0[1-9]|1[0-2]))|(gigs|gigPlanning|gigPolls|rehearsalPolls)\/[^/]+|gigPlanning\/[^/]+\/history\/[^/]+|gigPolls\/[^/]+\/reasons\/[^/]+)$/;
 
 export function readProductionBackup(value) {
   if (value?.format !== format || value.version !== 1 || !Array.isArray(value.documents)) {
@@ -19,6 +20,7 @@ export function readProductionBackup(value) {
     if (path === 'gigSettings/contractFolders' && !validContractFolders(data)) throw new Error('Invalid contract folders.');
     if (path.startsWith('finance/') && (!data.entries || typeof data.entries !== 'object'
       || Array.isArray(data.entries) || Object.keys(data).length !== 1)) throw new Error('Invalid finance document.');
+    if (path === 'finance/balance' && !validFinanceBalance(data.entries)) throw new Error('Invalid finance balance.');
     if (path.startsWith('gigs/') && ('historyVersion' in data || 'calendarSync' in data)) throw new Error('Invalid gig runtime state.');
     for (const field of backupTimestampFields) {
       if (data[field] != null && (!Number.isFinite(data[field])

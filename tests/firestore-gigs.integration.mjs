@@ -307,6 +307,12 @@ for (const base of ['finance', `${sandboxRoot}/finance`]) {
   await request('GET', `${base}/2026-12`, member, undefined, 403);
   await request('GET', `${base}/2026-12`, outsider, undefined, 403);
   await request('PATCH', `${base}/invalid`, admin, financeFixture, 403);
+  const balance = { entries: { date: '2026-12-30', cents: 245000 } };
+  await request('PATCH', `${base}/balance`, member, balance, 403);
+  await request('PATCH', `${base}/balance`, admin, financeFixture, 403);
+  await request('PATCH', `${base}/balance`, admin, balance, 200);
+  await request('GET', `${base}/balance`, member, undefined, 403);
+  await request('GET', `${base}/balance`, admin, undefined, 200);
 }
 
 const sandboxPollName = `${prefix}/${sandboxRoot}/gigPolls/first`;

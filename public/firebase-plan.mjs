@@ -7,7 +7,7 @@ import {
   query, runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
 } from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js';
 import { readPlan } from './planner.mjs';
-import { financeCategoryBranch, mergeBookings, sandboxBooking, validFinanceCategory } from './finances.mjs';
+import { bookingKind, financeCategoryBranch, mergeBookings, sandboxBooking, validFinanceBalance, validFinanceCategory } from './finances.mjs';
 import { needsCalendarSync } from './gig-calendar.mjs';
 import { calendarEventsScope } from './google-calendar.mjs';
 import { changeGigChecklist, preparePlanning, statusHistory } from './gigs.mjs';
@@ -125,6 +125,7 @@ export async function connectPlan({ sandbox = false } = {}) {
       exampleIncome: sandboxBooking({ date: exampleDate, cents: 1, category: '' }),
       exampleExpense: sandboxBooking({ date: exampleDate, cents: -1, category: '' }),
     } });
+    await stage(['finance', 'balance'], { entries: { date: exampleDate, cents: 245000 } });
     if (settings.exists()) await stage(['gigSettings', 'pollParticipants'], settings.data());
     if (contractFolders.exists()) await stage(['gigSettings', 'contractFolders'], Object.fromEntries(
       Object.keys(contractFolders.data()).map(field => [field, sandboxContractFolder(field)]),
@@ -285,11 +286,16 @@ export async function connectPlan({ sandbox = false } = {}) {
     async loadFinances() {
       const { docs } = await getDocsFromServer(finances());
       const categories = docs.find(record => record.id === 'categories')?.data().entries ?? {};
-      const rows = docs.filter(record => record.id !== 'categories').flatMap(record =>
+      const balance = docs.find(record => record.id === 'balance')?.data().entries;
+      const rows = docs.filter(record => !['categories', 'balance'].includes(record.id)).flatMap(record =>
         Object.entries(record.data().entries).map(([id, row]) => ({
           ...row, month: record.id, id, category: Object.hasOwn(categories, row.category) ? row.category : '',
         })));
-      return { categories, rows };
+      return { categories, rows, balance };
+    },
+    async saveFinanceBalance(balance) {
+      if (!validFinanceBalance(balance)) throw new Error('Invalid bank balance.');
+      await setDoc(dataDoc('finance', 'balance'), { entries: balance });
     },
     async importFinances(rows) {
       const months = new Map();
@@ -340,16 +346,36 @@ export async function connectPlan({ sandbox = false } = {}) {
         transaction.set(reference, { entries });
       });
     },
-    async assignFinanceCategory(month, id, category) {
-      const reference = dataDoc('finance', month);
+    async assignFinanceCategories(rows, category, newCategory) {
+      const months = new Map();
+      for (const { month, id, category: previous } of rows) {
+        if (!months.has(month)) months.set(month, []);
+        months.get(month).push({ id, previous });
+      }
+      if (!months.size || months.size >= 500) throw new Error('Invalid booking selection.');
+      const categoryReference = dataDoc('finance', 'categories');
+      const references = [...months.keys()].map(month => dataDoc('finance', month));
       await runTransaction(database, async transaction => {
-        const entries = (await transaction.get(reference)).data()?.entries ?? {};
-        const row = entries[id];
-        const categories = (await transaction.get(dataDoc('finance', 'categories'))).data()?.entries ?? {};
-        if (!row || (category && categories[category]?.kind !== (row.cents < 0 ? 'expense' : 'income'))) {
+        const [categorySnapshot, ...snapshots] = await Promise.all(
+          [categoryReference, ...references].map(reference => transaction.get(reference)));
+        const categories = categorySnapshot.data()?.entries ?? {};
+        if (newCategory && (Object.hasOwn(categories, category) || !validFinanceCategory(categories, category, newCategory))) {
           throw new Error('Invalid booking category assignment.');
         }
-        transaction.set(reference, { entries: { ...entries, [id]: { ...row, category } } });
+        const selected = newCategory ?? categories[category];
+        for (const [index, [month, bookings]] of [...months].entries()) {
+          const entries = snapshots[index].data()?.entries ?? {};
+          for (const { id, previous } of bookings) {
+            const row = entries[id];
+            const current = row && Object.hasOwn(categories, row.category) ? row.category : '';
+            if (!row || current !== previous || (category && selected?.kind !== bookingKind(row.cents))) {
+              throw new Error('The bookings or categories changed.');
+            }
+            entries[id] = { ...row, category };
+          }
+          transaction.set(references[index], { entries });
+        }
+        if (newCategory) transaction.set(categoryReference, { entries: { ...categories, [category]: newCategory } });
       });
     },
     async exportProduction() {
@@ -359,6 +385,7 @@ export async function connectPlan({ sandbox = false } = {}) {
     async restoreProduction(backup) {
       const next = readProductionBackup(backup);
       const current = await productionDocuments(true);
+      if (!next.has('finance/balance')) current.delete('finance/balance');
       if (!backup.includesFinances) {
         for (const path of current.keys()) if (path.startsWith('finance/')) current.delete(path);
       }

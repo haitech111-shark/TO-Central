@@ -5,6 +5,7 @@ import { createProductionBackup, readProductionBackup } from '../public/producti
 test('production backups round-trip private gig history and open and completed polls', () => {
   const documents = new Map([
     ['finance/categories', { entries: { fee: { name: 'Gagen', kind: 'income', parent: '' } } }],
+    ['finance/balance', { entries: { date: '2026-12-30', cents: 245000 } }],
     ['finance/2026-12', { entries: { booking: { date: '2026-12-30', cents: 10000, category: 'fee' } } }],
     ['gigSettings/contractFolders', { sentContracts: { id: 'folder-1', name: 'Gesendet' },
       signedContracts: { id: 'folder-2', name: 'Unterschrieben' } }],

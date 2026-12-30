@@ -90,6 +90,40 @@ export function financeCategoryBranch(categories, id) {
   return [id, ...Object.keys(categories).filter(key => categories[key].parent === id).sort()];
 }
 
+export const bookingKind = cents => cents < 0 ? 'expense' : 'income';
+
+export function validFinanceBalance(balance) {
+  const date = balance?.date;
+  const parsed = new Date(date + 'T00:00:00Z');
+  return /^\d{4}-\d{2}-\d{2}$/.test(date ?? '') && Number.isFinite(+parsed)
+    && parsed.toISOString().slice(0, 10) === date && Number.isSafeInteger(balance.cents);
+}
+
+export function parseFinanceBalance(date, amount) {
+  const value = amount.trim();
+  if (!/^[+-]?(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/.test(value)) return undefined;
+  const [whole, fraction = ''] = value.split(',');
+  const cents = Number(whole.replaceAll('.', '') + fraction.padEnd(2, '0'));
+  const balance = { date, cents };
+  return validFinanceBalance(balance) ? balance : undefined;
+}
+
+export function balancesAtDates(anchor, rows, dates) {
+  if (!anchor) return new Map();
+  const movements = new Map();
+  for (const row of rows) {
+    if (row.date <= anchor.date) movements.set(row.date, (movements.get(row.date) ?? 0) + row.cents);
+  }
+  const balances = new Map();
+  let cents = anchor.cents;
+  for (const date of [...new Set([...movements.keys(), ...dates])].sort().reverse()) {
+    if (date > anchor.date) continue;
+    balances.set(date, cents);
+    cents -= movements.get(date) ?? 0;
+  }
+  return balances;
+}
+
 export function financeTotals(rows, categories) {
   const groups = new Map();
   for (const row of rows) {

@@ -535,9 +535,15 @@ service cloud.firestore {
     match /finance/{record} {
       allow read: if areaAllowed('finanzen');
       allow create, update: if areaAllowed('finanzen')
-        && (record == 'categories' || record.matches('[0-9]{4}-(0[1-9]|1[0-2])'))
+        && (record in ['categories', 'balance'] || record.matches('[0-9]{4}-(0[1-9]|1[0-2])'))
         && request.resource.data.keys().hasOnly(['entries'])
-        && request.resource.data.entries is map;
+        && request.resource.data.entries is map
+        && (record != 'balance' || (request.resource.data.entries.keys().hasOnly(['date', 'cents'])
+          && request.resource.data.entries.date is string
+          && request.resource.data.entries.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+          && request.resource.data.entries.cents is int
+          && request.resource.data.entries.cents >= -9007199254740991
+          && request.resource.data.entries.cents <= 9007199254740991));
     }
 
     function backupOperator() {
@@ -1053,9 +1059,15 @@ service cloud.firestore {
       match /finance/{record} {
         allow read: if sandboxActive() && (areaAllowed('finanzen'));
         allow create, update: if sandboxActive() && (areaAllowed('finanzen')
-          && (record == 'categories' || record.matches('[0-9]{4}-(0[1-9]|1[0-2])'))
+          && (record in ['categories', 'balance'] || record.matches('[0-9]{4}-(0[1-9]|1[0-2])'))
           && request.resource.data.keys().hasOnly(['entries'])
-          && request.resource.data.entries is map);
+          && request.resource.data.entries is map
+          && (record != 'balance' || (request.resource.data.entries.keys().hasOnly(['date', 'cents'])
+            && request.resource.data.entries.date is string
+            && request.resource.data.entries.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+            && request.resource.data.entries.cents is int
+            && request.resource.data.entries.cents >= -9007199254740991
+            && request.resource.data.entries.cents <= 9007199254740991)));
       }
     }
     // END GENERATED SANDBOX RULES

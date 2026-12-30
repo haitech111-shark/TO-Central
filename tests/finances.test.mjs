@@ -1,10 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { financeTotals, mergeBookings, parseBankExport, sandboxBooking } from '../public/finances.mjs';
+import { balancesAtDates, financeTotals, mergeBookings, parseBankExport, parseFinanceBalance, sandboxBooking } from '../public/finances.mjs';
 
 const header = '"Auftragskonto";"Buchungstag";"Valutadatum";"Buchungstext";"Verwendungszweck";"Glaeubiger ID";"Mandatsreferenz";"Kundenreferenz (End-to-End)";"Sammlerreferenz";"Lastschrift Ursprungsbetrag";"Auslagenersatz Ruecklastschrift";"Beguenstigter/Zahlungspflichtiger";"Kontonummer/IBAN";"BIC (SWIFT-Code)";"Betrag";"Waehrung";"Info"';
 const parse = (...rows) => parseBankExport(new TextEncoder().encode([header, ...rows].join('\r\n')));
 const row = '"ACCOUNT";"30.12.26";"31.12.2026";"Überweisung";"Auftritt; ""Abend""\nTeil 2";"";"";"ref";"";"";"";"Beispiel";"";"";"1.234,56";"EUR";"Umsatz gebucht"';
+
+test('historical balances reverse movements after each day through the anchor', () => {
+  const anchor = parseFinanceBalance('2027-01-03', '1.000,25');
+  assert.deepEqual(anchor, { date: '2027-01-03', cents: 100025 });
+  assert.equal(parseFinanceBalance('2027-02-29', '1.000,25'), undefined);
+  assert.equal(parseFinanceBalance('2027-01-03', '-0,1').cents, -10);
+  const balances = balancesAtDates(anchor, [
+    { date: '2027-01-04', cents: 5000 },
+    { date: '2027-01-03', cents: -10000 },
+    { date: '2027-01-03', cents: 5000 },
+    { date: '2027-01-01', cents: 20000 },
+  ], ['2026-12-31', '2027-01-02', '2027-01-04']);
+  assert.equal(balances.get('2027-01-03'), 100025);
+  assert.equal(balances.get('2027-01-02'), 105025);
+  assert.equal(balances.get('2026-12-31'), 85025);
+  assert.equal(balances.has('2027-01-04'), false);
+});
 
 test('CAMT V8 accepts short dates and handles quoted semicolons and line breaks', () => {
   const [entry] = parse(row);
