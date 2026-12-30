@@ -469,6 +469,18 @@ body[data-planner-mode="mobile"] { display: block; }
 [data-planner-mode="mobile"] .gig-detail-panel .panel-heading { align-items: flex-start; flex-direction: column; }
 .access-matrix-scroll { overflow-x: auto; }
 .access-matrix { border-collapse: collapse; width: 100%; font-size: .9rem; }
+.member-groups { display: grid; gap: .85rem; margin-block: 1rem; }
+.member-group { --role-color: #235545; --role-tint: #eaf5ee; border: 1px solid var(--role-color); border-radius: .75rem; background: var(--role-tint); }
+.member-group[data-member-role="admin"] { --role-color: #573d78; --role-tint: #f2ecf9; }
+.member-group[data-member-role="organization"] { --role-color: #30517d; --role-tint: #eaf1fa; }
+.member-group h2 { margin: 0; padding: .65rem .85rem; font-size: 1rem; color: var(--role-color); }
+.member-group ul { list-style: none; margin: 0; padding: 0 .45rem .45rem; }
+.member-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; padding: .6rem .5rem; border-radius: .4rem; background: #fff; }
+.member-row + .member-row { margin-top: .3rem; }
+.member-row .song-name { min-width: 0; }
+.member-row .actions { flex-wrap: wrap; }
+[data-planner-mode="mobile"] .member-row .actions { width: 100%; }
+[data-planner-mode="mobile"] .member-row button { min-height: 44px; }
 .access-matrix th, .access-matrix td { padding: .5rem .3rem; text-align: center; border-bottom: 1px solid var(--line); }
 .access-matrix th:first-child { text-align: left; }
 .access-matrix input[type=checkbox] { width: 1.3rem; height: 1.3rem; accent-color: var(--accent); }

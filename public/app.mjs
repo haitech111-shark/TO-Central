@@ -925,21 +925,28 @@ function membersWithOwnAccount(members) {
 }
 
 function renderMembers(target = app) {
-  const rows = membersWithOwnAccount(memberList ?? []).map(({ email, enabled, alias, role = 'member', own, emailManaged = true }) => `<div class="song" data-member-email="${html(email)}">
-    <span aria-hidden="true"></span><span class="song-name">${html(alias || email)}
-      <small class="song-comment">${alias ? html(email) + ' · ' : ''}${own ? 'Du · ' : ''}${enabled ? 'Freigeschaltet' : 'Gesperrt'} · ${html(memberRoles[role])}</small></span>
+  const members = membersWithOwnAccount(memberList ?? []);
+  const groups = ['admin', 'organization', 'member'].map(role => {
+    const group = members.filter(member => (member.role ?? 'member') === role);
+    if (!group.length) return '';
+    const rows = group.map(({ email, enabled, alias, own, emailManaged = true }) => `<li class="member-row" data-member-email="${html(email)}">
+    <span class="song-name">${html(alias || email)}
+      <small class="song-comment">${alias ? html(email) + ' · ' : ''}${own ? 'Du · ' : ''}${enabled ? 'Freigeschaltet' : 'Gesperrt'}</small></span>
     <div class="actions">${button('Alias bearbeiten', own ? 'own-alias' : 'member-alias', `aria-label="Alias bearbeiten: ${html(email)}"`)}
     ${emailManaged ? button('Rolle ändern', 'member-role', `aria-label="Rolle ändern: ${html(email)}"`)
       + button(enabled ? 'Sperren' : 'Freischalten', enabled ? 'member-disable' : 'member-enable',
-        `aria-label="${enabled ? 'Sperren' : 'Freischalten'}: ${html(email)}"`) : ''}</div></div>`).join('');
+        `aria-label="${enabled ? 'Sperren' : 'Freischalten'}: ${html(email)}"`) : ''}</div></li>`).join('');
+    return `<section class="member-group" data-member-role="${role}" aria-labelledby="member-role-${role}">
+      <h2 id="member-role-${role}">${memberRoles[role]}</h2><ul>${rows}</ul></section>`;
+  }).join('');
   target.innerHTML = `<header><div><h1>Mitgliederverwaltung</h1>
     <p class="subtle">Freigeschaltete Mitglieder melden sich mit ihrer Google-Adresse an und können den Bandplan bearbeiten.</p></div>
     <div class="actions">${button('Bereichsrechte', 'access-matrix')}
     ${button('Umfrage-Teilnehmende', 'poll-participants')}
     ${button('Mitglied freischalten', 'member-add', 'class="primary"')}</div></header>
-    <section class="panel lead-library" aria-label="Mitgliederfreigaben">${rows}${!memberList
+    <section class="member-groups" aria-label="Mitgliederfreigaben">${groups}${!memberList
       ? `<p>Weitere Freigaben noch nicht geladen.</p>${button('Liste laden', 'members-refresh')}`
-      : !rows ? '<p>Noch keine Freigaben eingetragen.</p>' : ''}</section>`;
+      : !groups ? '<p>Noch keine Freigaben eingetragen.</p>' : ''}</section>`;
 }
 
 function isMembersSettingsRoute() {
