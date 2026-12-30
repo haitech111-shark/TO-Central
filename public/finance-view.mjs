@@ -1,4 +1,5 @@
-import { categoryPath, financeFormatMessage, financeTotals, parseBankExport } from './finances.mjs';
+import { categoryPath, financeCategoryBranch, financeFormatMessage, financeTotals, parseBankExport,
+  validFinanceCategory } from './finances.mjs';
 
 const currency = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
 const money = cents => currency.format(cents / 100);
@@ -12,7 +13,7 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
   let status = '';
   let busy = false;
   let section = 'bookings';
-  let editId = '';
+  let editor;
 
   function options(categories, kind, current) {
     return Object.entries(categories).filter(([, category]) => category.kind === kind)
@@ -20,17 +21,44 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
       .map(([id]) => `<option value="${html(id)}"${id === current ? ' selected' : ''}>${html(categoryPath(categories, id))}</option>`).join('');
   }
 
-  function categoryEditor(categories) {
-    const current = categories[editId];
+  function categoryEditor() {
+    const { id, kind, name = '', parent = '' } = editor;
     return `<form data-category-form class="finance-category-form">
-      <label>Kategorie <select data-edit-category><option value="">Neue Kategorie</option>
-      ${Object.entries(directions).map(([kind, label]) => `<optgroup label="${label}">${options(categories, kind, editId)}</optgroup>`).join('')}</select></label>
-      <label>Name <input name="name" required maxlength="100" value="${html(current?.name ?? '')}"></label>
-      <label>Art <select name="kind"${current ? ' disabled' : ''}>
-        ${Object.entries(directions).map(([kind, label]) => `<option value="${kind}"${current?.kind === kind ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
+      <h2>${id ? 'Kategorie bearbeiten' : parent ? 'Unterkategorie anlegen' : 'Kategorie anlegen'}</h2>
+      <p>${directions[kind]}</p>
+      <label>Name <input name="name" required maxlength="100" value="${html(name)}"></label>
       <label>Oberkategorie <select name="parent"></select></label>
-      <button class="primary"${busy ? ' disabled' : ''}>Kategorie speichern</button>
+      <div class="actions"><button class="primary"${busy ? ' disabled' : ''}>Kategorie speichern</button>
+      <button type="button" data-cancel-category${busy ? ' disabled' : ''}>Abbrechen</button></div>
     </form>`;
+  }
+
+  function categoryManager(categories, rows) {
+    const entries = Object.entries(categories).sort(([, a], [, b]) => a.name.localeCompare(b.name, 'de'));
+    const usage = new Map();
+    for (const { category } of rows) usage.set(category, (usage.get(category) ?? 0) + 1);
+    const renderEntry = ([id, category], children = []) => {
+      const label = html(categoryPath(categories, id));
+      const count = usage.get(id) ?? 0;
+      const disabled = busy ? ' disabled' : '';
+      return `<li><div class="finance-category-row"><div><strong>${html(category.name)}</strong>
+        <small>${count} ${count === 1 ? 'Buchung' : 'Buchungen'}</small></div>
+        <div class="actions">
+          ${!category.parent ? `<button type="button" data-add-subcategory="${html(id)}" aria-label="Unterkategorie für ${label} anlegen"${disabled}>+ Unterkategorie</button>` : ''}
+          <button type="button" data-edit-category="${html(id)}" aria-label="${label} bearbeiten"${disabled}>Bearbeiten</button>
+          <button type="button" data-delete-category="${html(id)}" aria-label="${label} löschen"${disabled}>Löschen</button>
+        </div></div>
+        ${children.length ? `<ul aria-label="Unterkategorien für ${label}">${children.map(child => renderEntry(child)).join('')}</ul>` : ''}</li>`;
+    };
+    return `${editor ? categoryEditor() : ''}<div class="finance-category-groups">
+      ${Object.entries(directions).map(([kind, label]) => {
+        const roots = entries.filter(([, entry]) => entry.kind === kind && !entry.parent);
+        return `<section class="finance-category-group" data-kind="${kind}" aria-label="${label}">
+          <header><h2>${label}</h2><button type="button" data-add-category="${kind}"${busy ? ' disabled' : ''}>+ Kategorie</button></header>
+          ${roots.length ? `<ul>${roots.map(root => renderEntry(root, entries.filter(([, entry]) => entry.parent === root[0]))).join('')}</ul>`
+            : '<p>Keine Kategorien vorhanden.</p>'}
+        </section>`;
+      }).join('')}</div>`;
   }
 
   function draw() {
@@ -53,7 +81,7 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
       ${sandbox ? '<p>In der Testumgebung werden importierte Beträge und Buchungstexte durch Beispiele ersetzt.</p>' : ''}
       <div class="actions finance-nav">${Object.entries({ bookings: 'Buchungen', totals: 'Jahresauswertung', categories: 'Kategorien' })
     .map(([key, label]) => `<button type="button" data-finance-section="${key}" aria-pressed="${section === key}">${label}</button>`).join('')}</div>
-      ${section === 'categories' ? categoryEditor(categories) : `<label class="finance-year">Jahr
+      ${section === 'categories' ? categoryManager(categories, rows) : `<label class="finance-year">Jahr
         <select data-finance-year${years.length ? '' : ' disabled'}>${years.map(year =>
           `<option value="${html(year)}"${year === activeYear ? ' selected' : ''}>${html(year)}</option>`).join('')}</select></label>
       <dl class="finance-summary"><div><dt>Einnahmen</dt><dd>${money(income)}</dd></div>
@@ -96,26 +124,55 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
         return 'Kategorie zugeordnet.';
       }, 'Die Kategorie konnte nicht zugeordnet werden.');
     };
+    if (section === 'categories') bindCategories(categories, rows);
+  }
+
+  function bindCategories(categories, rows) {
+    function openEditor(next) {
+      editor = next;
+      status = '';
+      draw();
+      target.querySelector('[data-category-form] [name="name"]')?.focus();
+    }
+    for (const button of target.querySelectorAll('[data-add-category], [data-add-subcategory], [data-edit-category], [data-delete-category]')) {
+      const { addCategory, addSubcategory, editCategory, deleteCategory } = button.dataset;
+      button.onclick = () => {
+        if (addCategory) return openEditor({ kind: addCategory });
+        if (addSubcategory) return openEditor({ kind: categories[addSubcategory].kind, parent: addSubcategory });
+        if (editCategory) return openEditor({ ...categories[editCategory], id: editCategory });
+        const branch = financeCategoryBranch(categories, deleteCategory);
+        const count = rows.filter(row => branch.includes(row.category)).length;
+        const children = branch.length === 2 ? ' und 1 Unterkategorie'
+          : branch.length > 2 ? ` und ${branch.length - 1} Unterkategorien` : '';
+        const assignments = count === 1 ? '1 Buchungszuordnung entfällt.' : `${count} Buchungszuordnungen entfallen.`;
+        if (!window.confirm(`„${categoryPath(categories, deleteCategory)}“${children} löschen? ${assignments} Die Buchungen bleiben erhalten.`)) return;
+        void perform(async () => {
+          await cloud.deleteFinanceCategory(deleteCategory, branch);
+          if (branch.includes(editor?.id) || branch.includes(editor?.parent)) editor = undefined;
+          return 'Kategorie gelöscht.';
+        }, 'Die Kategorie konnte nicht gelöscht werden. Prüfe, ob sich die Unterkategorien inzwischen geändert haben.');
+      };
+    }
     const form = target.querySelector('[data-category-form]');
     if (!form) return;
-    const selection = form.querySelector('[data-edit-category]');
-    selection.onchange = () => { editId = selection.value; draw(); };
-    const kind = form.elements.kind;
+    form.querySelector('[data-cancel-category]').onclick = () => { editor = undefined; draw(); };
     const parent = form.elements.parent;
-    function updateParents() {
-      const roots = Object.fromEntries(Object.entries(categories).filter(([id, entry]) => id !== editId && !entry.parent));
-      parent.innerHTML = '<option value="">Keine</option>' + options(roots, kind.value, categories[editId]?.parent);
-      parent.disabled = Object.values(categories).some(entry => entry.parent && entry.parent === editId);
-    }
-    updateParents();
-    kind.onchange = updateParents;
+    const roots = Object.fromEntries(Object.entries(categories).filter(([id, entry]) => id !== editor.id && !entry.parent));
+    parent.innerHTML = '<option value="">Keine</option>' + options(roots, editor.kind, editor.parent);
+    parent.disabled = Boolean(editor.id && financeCategoryBranch(categories, editor.id).length > 1);
     form.onsubmit = event => {
       event.preventDefault();
-      const category = { name: form.elements.name.value.trim(), kind: kind.value, parent: parent.value };
-      if (!category.name) return;
+      const category = { name: form.elements.name.value.trim(), kind: editor.kind, parent: parent.value };
+      const id = editor.id || crypto.randomUUID();
+      editor = { ...editor, ...category };
+      if (!validFinanceCategory(categories, id, category)) {
+        status = 'Prüfe den Namen und die Oberkategorie. Namen müssen innerhalb derselben Gruppe eindeutig sein.';
+        draw();
+        return;
+      }
       void perform(async () => {
-        await cloud.saveFinanceCategory(editId || crypto.randomUUID(), category);
-        editId = '';
+        await cloud.saveFinanceCategory(id, category, Boolean(editor.id));
+        editor = undefined;
         return 'Kategorie gespeichert.';
       }, 'Die Kategorie konnte nicht gespeichert werden.');
     };

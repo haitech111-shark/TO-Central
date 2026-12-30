@@ -85,6 +85,11 @@ export function categoryPath(categories, id) {
     ? categories[category.parent].name + ' / ' + category.name : category.name;
 }
 
+export function financeCategoryBranch(categories, id) {
+  if (!Object.hasOwn(categories, id)) return [];
+  return [id, ...Object.keys(categories).filter(key => categories[key].parent === id).sort()];
+}
+
 export function financeTotals(rows, categories) {
   const groups = new Map();
   for (const row of rows) {

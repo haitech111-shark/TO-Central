@@ -7,7 +7,7 @@ import {
   query, runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
 } from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js';
 import { readPlan } from './planner.mjs';
-import { mergeBookings, sandboxBooking, validFinanceCategory } from './finances.mjs';
+import { financeCategoryBranch, mergeBookings, sandboxBooking, validFinanceCategory } from './finances.mjs';
 import { needsCalendarSync } from './gig-calendar.mjs';
 import { calendarEventsScope } from './google-calendar.mjs';
 import { changeGigChecklist, preparePlanning, statusHistory } from './gigs.mjs';
@@ -286,7 +286,9 @@ export async function connectPlan({ sandbox = false } = {}) {
       const { docs } = await getDocsFromServer(finances());
       const categories = docs.find(record => record.id === 'categories')?.data().entries ?? {};
       const rows = docs.filter(record => record.id !== 'categories').flatMap(record =>
-        Object.entries(record.data().entries).map(([id, row]) => ({ ...row, month: record.id, id })));
+        Object.entries(record.data().entries).map(([id, row]) => ({
+          ...row, month: record.id, id, category: Object.hasOwn(categories, row.category) ? row.category : '',
+        })));
       return { categories, rows };
     },
     async importFinances(rows) {
@@ -316,14 +318,26 @@ export async function connectPlan({ sandbox = false } = {}) {
       }
       return added;
     },
-    async saveFinanceCategory(id, category) {
+    async saveFinanceCategory(id, category, editing = false) {
       const reference = dataDoc('finance', 'categories');
       await runTransaction(database, async transaction => {
         const entries = (await transaction.get(reference)).data()?.entries ?? {};
-        if (!validFinanceCategory(entries, id, category)) {
+        if (Object.hasOwn(entries, id) !== editing || !validFinanceCategory(entries, id, category)) {
           throw new Error('Invalid booking category.');
         }
         transaction.set(reference, { entries: { ...entries, [id]: category } });
+      });
+    },
+    async deleteFinanceCategory(id, expectedBranch) {
+      const reference = dataDoc('finance', 'categories');
+      await runTransaction(database, async transaction => {
+        const entries = (await transaction.get(reference)).data()?.entries ?? {};
+        const branch = financeCategoryBranch(entries, id);
+        if (branch.length !== expectedBranch.length || branch.some((key, index) => key !== expectedBranch[index])) {
+          throw new Error('Booking category hierarchy changed.');
+        }
+        for (const key of branch) delete entries[key];
+        transaction.set(reference, { entries });
       });
     },
     async assignFinanceCategory(month, id, category) {
