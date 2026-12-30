@@ -298,6 +298,17 @@ await request('GET', `${sandboxRoot}/gigPlanning/first`, member, undefined, 403)
 await request('GET', `${sandboxRoot}/gigPlanning/first`, organization, undefined, 200);
 await request('PATCH', `${sandboxRoot}/gigSettings/calendars`, admin, settings, 403);
 
+const financeFixture = { entries: { booking: { date: '2026-12-30', cents: 10000, category: '' } } };
+for (const base of ['finance', `${sandboxRoot}/finance`]) {
+  await request('PATCH', `${base}/2026-12`, member, financeFixture, 403);
+  await request('PATCH', `${base}/2026-12`, organization, financeFixture, 403);
+  await request('PATCH', `${base}/2026-12`, admin, financeFixture, 200);
+  await request('GET', `${base}/2026-12`, admin, undefined, 200);
+  await request('GET', `${base}/2026-12`, member, undefined, 403);
+  await request('GET', `${base}/2026-12`, outsider, undefined, 403);
+  await request('PATCH', `${base}/invalid`, admin, financeFixture, 403);
+}
+
 const sandboxPollName = `${prefix}/${sandboxRoot}/gigPolls/first`;
 const sandboxPoll = { ...poll, title: 'Test copy', date: '', participants: { [voterAddress]: 'Member' }, pending: [voterAddress] };
 await request('POST', ':commit', organization, { writes: [{
@@ -359,11 +370,13 @@ const bandAdmin = memberToken('test-band-admin', bandEmail);
 await request('PATCH', 'memberEmails/' + bandEmail, 'owner', { role: 'admin', enabled: true }, 200);
 const restoreReceipt = { update: { name: prefix + '/backupOperations/productionRestore' },
   updateTransforms: [{ fieldPath: 'restoredAt', setToServerValue: 'REQUEST_TIME' }] };
-const restoreWrites = { writes: [{ delete: prefix + '/gigs/first' }, restoreReceipt] };
+const restoreWrites = { writes: [{ delete: prefix + '/gigs/first' }, { delete: prefix + '/finance/2026-12' }, restoreReceipt] };
 await request('POST', ':commit', member, restoreWrites, 403);
 await request('POST', ':commit', admin, restoreWrites, 403);
 await request('POST', ':commit', bandAdmin, { writes: [restoreWrites.writes[0]] }, 403);
 await request('POST', ':commit', bandAdmin, restoreWrites, 200);
+await request('GET', 'finance/2026-12', bandAdmin, undefined, 404);
+await request('GET', `${sandboxRoot}/finance/2026-12`, 'owner', undefined, 200);
 await request('GET', 'gigs/first', member, undefined, 404);
 for (const scope of ['', `sandboxData/${newGeneration}/`]) {
   const dailyParticipants = { [voterAddress]: 'Member' };

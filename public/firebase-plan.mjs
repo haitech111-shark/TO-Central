@@ -7,6 +7,7 @@ import {
   query, runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
 } from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js';
 import { readPlan } from './planner.mjs';
+import { mergeBookings, sandboxBooking, validFinanceCategory } from './finances.mjs';
 import { needsCalendarSync } from './gig-calendar.mjs';
 import { calendarEventsScope } from './google-calendar.mjs';
 import { changeGigChecklist, preparePlanning, statusHistory } from './gigs.mjs';
@@ -52,6 +53,7 @@ export async function connectPlan({ sandbox = false } = {}) {
   const planReference = () => dataDoc('plans', 'band');
   const editorReference = () => dataDoc('plannerState', 'editor');
   const presence = () => dataCollection('plannerPresence');
+  const finances = () => dataCollection('finance');
   function calendarRef() {
     if (sandbox) throw new Error('Google Calendar is unavailable in the sandbox.');
     return doc(database, 'gigSettings', 'calendars');
@@ -118,6 +120,11 @@ export async function connectPlan({ sandbox = false } = {}) {
       getDocFromServer(doc(database, 'gigSettings', 'contractFolders')),
     ]);
     if (setlist.exists()) await stage(['plans', 'band'], setlist.data());
+    const exampleDate = new Date().toISOString().slice(0, 10);
+    await stage(['finance', exampleDate.slice(0, 7)], { entries: {
+      exampleIncome: sandboxBooking({ date: exampleDate, cents: 1, category: '' }),
+      exampleExpense: sandboxBooking({ date: exampleDate, cents: -1, category: '' }),
+    } });
     if (settings.exists()) await stage(['gigSettings', 'pollParticipants'], settings.data());
     if (contractFolders.exists()) await stage(['gigSettings', 'contractFolders'], Object.fromEntries(
       Object.keys(contractFolders.data()).map(field => [field, sandboxContractFolder(field)]),
@@ -167,6 +174,7 @@ export async function connectPlan({ sandbox = false } = {}) {
     ]);
     for (const snapshot of [setlist, participants, calendars, contractFolders]) include(snapshot);
     for (const rehearsal of rehearsals.docs) include(rehearsal);
+    for (const snapshot of (await getDocsFromServer(finances())).docs) include(snapshot);
     for (const gig of gigs.docs) {
       const { historyVersion, calendarSync } = gig.data();
       if (forRestore && fresh(calendarSync)) throw new Error('A calendar update is in progress.');
@@ -274,12 +282,72 @@ export async function connectPlan({ sandbox = false } = {}) {
         return true;
       });
     },
+    async loadFinances() {
+      const { docs } = await getDocsFromServer(finances());
+      const categories = docs.find(record => record.id === 'categories')?.data().entries ?? {};
+      const rows = docs.filter(record => record.id !== 'categories').flatMap(record =>
+        Object.entries(record.data().entries).map(([id, row]) => ({ ...row, month: record.id, id })));
+      return { categories, rows };
+    },
+    async importFinances(rows) {
+      const months = new Map();
+      const occurrences = new Map();
+      for (const { identity, ...row } of rows) {
+        const occurrence = (occurrences.get(identity) ?? 0) + 1;
+        occurrences.set(identity, occurrence);
+        const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([identity, occurrence])));
+        const key = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+        const month = row.date.slice(0, 7);
+        if (!months.has(month)) months.set(month, {});
+        months.get(month)[key] = sandbox ? sandboxBooking(row) : row;
+      }
+      let added = 0;
+      for (const [month, incoming] of months) {
+        const reference = dataDoc('finance', month);
+        added += await runTransaction(database, async transaction => {
+          const current = (await transaction.get(reference)).data()?.entries;
+          const result = mergeBookings(current, incoming);
+          if (new TextEncoder().encode(JSON.stringify(result.entries)).length > 700000) {
+            throw new Error('Monthly booking storage limit exceeded.');
+          }
+          if (result.added) transaction.set(reference, { entries: result.entries });
+          return result.added;
+        });
+      }
+      return added;
+    },
+    async saveFinanceCategory(id, category) {
+      const reference = dataDoc('finance', 'categories');
+      await runTransaction(database, async transaction => {
+        const entries = (await transaction.get(reference)).data()?.entries ?? {};
+        if (!validFinanceCategory(entries, id, category)) {
+          throw new Error('Invalid booking category.');
+        }
+        transaction.set(reference, { entries: { ...entries, [id]: category } });
+      });
+    },
+    async assignFinanceCategory(month, id, category) {
+      const reference = dataDoc('finance', month);
+      await runTransaction(database, async transaction => {
+        const entries = (await transaction.get(reference)).data()?.entries ?? {};
+        const row = entries[id];
+        const categories = (await transaction.get(dataDoc('finance', 'categories'))).data()?.entries ?? {};
+        if (!row || (category && categories[category]?.kind !== (row.cents < 0 ? 'expense' : 'income'))) {
+          throw new Error('Invalid booking category assignment.');
+        }
+        transaction.set(reference, { entries: { ...entries, [id]: { ...row, category } } });
+      });
+    },
     async exportProduction() {
-      return createProductionBackup(await productionDocuments());
+      const backup = createProductionBackup(await productionDocuments());
+      return { ...backup, includesFinances: true };
     },
     async restoreProduction(backup) {
       const next = readProductionBackup(backup);
       const current = await productionDocuments(true);
+      if (!backup.includesFinances) {
+        for (const path of current.keys()) if (path.startsWith('finance/')) current.delete(path);
+      }
       if (!next.has('gigSettings/contractFolders')) current.delete('gigSettings/contractFolders');
       const paths = [...new Set([...current.keys(), ...next.keys()])];
       if (paths.length >= 500) throw new Error('This backup exceeds the atomic restore limit of 499 data documents.');

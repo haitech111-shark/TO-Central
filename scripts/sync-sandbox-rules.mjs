@@ -12,7 +12,7 @@ const blocks = source.slice(0, start).split(/(?=^    (?:match|function) )/m);
 const headings = [
   'match /plannerPresence/', 'match /plannerState/', 'function currentEditor(',
   'match /gigSettings/pollParticipants', 'match /gigSettings/contractFolders', 'match /gigDeletion/', 'match /gigPolls/', 'match /gigs/',
-  'match /gigPlanning/', 'match /plans/band', 'match /rehearsalPolls/',
+  'match /gigPlanning/', 'match /plans/band', 'match /rehearsalPolls/', 'match /finance/',
 ];
 const copies = headings.map(heading => {
   const block = blocks.find(value => value.startsWith('    ' + heading));

@@ -3,6 +3,7 @@ import { readPlan, placeSong, exportRows, sheetRoles, setOverviewPosition, overv
 import { makeOverviewPdf } from './overview-pdf.mjs';
 import { changeGigChecklist, gigChecklist, gigPollAccepted, gigStatuses, prepareGig, preparePlanning, planningFields, planningEmailFields, splitPlanningEmails, statusHistory, nextGigAction } from './gigs.mjs';
 import { defaultGigTaxRates, gigAmounts } from './gig-finances.mjs';
+import { createFinanceView } from './finance-view.mjs';
 import { changeGigContract, gigContractFields, isContractLink, parseContractRows, sandboxContractFolder, splitContractLinks } from './gig-contracts.mjs';
 import { connectContractDrive } from './google-drive-contracts.mjs';
 import { gigPlayDays, gigPlayTimeLabels } from './gig-play-times.mjs';
@@ -524,6 +525,7 @@ function openSandboxRefresh() {
 
 let backupsView;
 let rehearsalView;
+let financeView;
 
 function render() {
   const mobile = plannerMode() === 'mobile';
@@ -535,6 +537,8 @@ function render() {
   if (hosted && accessState !== 'ready') {
     rehearsalView?.close();
     rehearsalView = undefined;
+    financeView?.close();
+    financeView = undefined;
     backupsView = undefined;
     document.querySelector('#navigation').replaceChildren();
     renderAccess();
@@ -568,6 +572,10 @@ function render() {
   if (page !== 'umfragen' && rehearsalView) {
     rehearsalView.close();
     rehearsalView = undefined;
+  }
+  if (page !== 'finanzen' && financeView) {
+    financeView.close();
+    financeView = undefined;
   }
   if (page !== 'booking' || mobileRoute.get('gig') !== planningGigId) stopPlanning();
   const collections = plan.collections ?? [];
@@ -605,6 +613,14 @@ function render() {
     }
   }
   if (!page) { app.innerHTML = '<p>Für dieses Konto sind keine Bereiche freigegeben.</p>'; return; }
+  if (hosted && page === 'finanzen') {
+    if (!financeView || financeView.account !== user) {
+      financeView?.close();
+      financeView = createFinanceView({ cloud, account: user, sandbox: sandboxMode, html });
+    }
+    financeView.render(app);
+    return;
+  }
   if (page === 'umfragen') {
     const organizer = areaAvailable('booking');
     if (rehearsalView?.account !== user || rehearsalView?.organizer !== organizer) {
@@ -746,7 +762,7 @@ function renderMobileNavigation(nav, page, view) {
 }
 
 function renderMobileHome(visiblePages) {
-  const available = new Set(['planer', 'leadsheets', 'gigs', 'booking', 'umfragen', 'einstellungen']);
+  const available = new Set(['planer', 'leadsheets', 'gigs', 'booking', 'umfragen', 'finanzen', 'einstellungen']);
   app.innerHTML = `<div class="mobile-screen">
     <header class="mobile-title"><div><h1>Menü</h1></div></header>
     <div class="mobile-home-grid">

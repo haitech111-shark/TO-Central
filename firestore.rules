@@ -532,6 +532,14 @@ service cloud.firestore {
       allow delete: if areaAllowed('booking');
     }
 
+    match /finance/{record} {
+      allow read: if areaAllowed('finanzen');
+      allow create, update: if areaAllowed('finanzen')
+        && (record == 'categories' || record.matches('[0-9]{4}-(0[1-9]|1[0-2])'))
+        && request.resource.data.keys().hasOnly(['entries'])
+        && request.resource.data.entries is map;
+    }
+
     function backupOperator() {
       return googleUser() && verifiedEmail() && request.auth.token.email.lower() == 'toern.on.band@gmail.com' && membershipAdmin();
     }
@@ -576,6 +584,9 @@ service cloud.firestore {
       allow write: if setting in ['calendars', 'pollParticipants', 'contractFolders'] && restoringProductionBackup();
     }
     match /rehearsalPolls/{id} {
+      allow write: if restoringProductionBackup();
+    }
+    match /finance/{record} {
       allow write: if restoringProductionBackup();
     }
 
@@ -1037,6 +1048,14 @@ service cloud.firestore {
           && request.resource.data.title.size() <= 120 && request.resource.data.revision == resource.data.revision + 1
           && areaAllowed('booking'));
         allow delete: if sandboxActive() && (areaAllowed('booking'));
+      }
+
+      match /finance/{record} {
+        allow read: if sandboxActive() && (areaAllowed('finanzen'));
+        allow create, update: if sandboxActive() && (areaAllowed('finanzen')
+          && (record == 'categories' || record.matches('[0-9]{4}-(0[1-9]|1[0-2])'))
+          && request.resource.data.keys().hasOnly(['entries'])
+          && request.resource.data.entries is map);
       }
     }
     // END GENERATED SANDBOX RULES
