@@ -51,8 +51,9 @@ test('yearly breakdown groups subcategories and sandbox hides value and counterp
     fee: { name: 'Gagen', kind: 'income' },
     mark: { name: 'Mark', parent: 'fee', kind: 'income' },
   });
-  assert.deepEqual(groups.map(({ kind, name, cents }) => ({ kind, name, cents })),
-    [{ kind: 'Einnahmen', name: 'Gagen / Mark', cents: 123456 }]);
+  assert.equal(groups[0].cents, 123456);
+  assert.equal(groups[0].groups[0].name, 'Gagen');
+  assert.equal(groups[0].groups[0].children[0].cents, 123456);
   assert.equal(sandboxBooking(entry).cents, 45000);
   assert.equal(sandboxBooking(entry).purpose, 'Beispielbuchung');
 });
@@ -69,5 +70,6 @@ test('split amounts are allocated exactly once and incomplete splits remain filt
   assert.deepEqual(filterBookings([row], categories, 'andere Buchung', null), []);
   const groups = financeBreakdown([row], categories);
   assert.equal(groups.reduce((sum, group) => sum + group.cents, 0), row.cents);
-  assert.equal(groups.find(group => group.name === 'Technik / Licht').bookings.get(row), -8000);
+  assert.equal(groups[1].groups.find(group => group.name === 'Technik').children[0].bookings.get(row), -8000);
+  assert.equal(financeBreakdown([row], categories, new Set(['technique']))[1].cents, -8000);
 });

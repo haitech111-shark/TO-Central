@@ -616,7 +616,7 @@ function render() {
   if (hosted && page === 'finanzen') {
     if (!financeView || financeView.account !== user) {
       financeView?.close();
-      financeView = createFinanceView({ cloud, account: user, sandbox: sandboxMode, html });
+      financeView = createFinanceView({ cloud, account: user, sandbox: sandboxMode, html, download });
     }
     financeView.render(app);
     return;

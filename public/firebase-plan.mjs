@@ -124,6 +124,7 @@ export async function connectPlan({ sandbox = false } = {}) {
     const exampleDate = new Date().toISOString().slice(0, 10);
     await stage(['finance', exampleDate.slice(0, 7)], { entries: {
       exampleIncome: { ...sandboxBooking({ date: exampleDate, cents: 1, category: '' }),
+        comment: 'Beispiel: Eintrittsbändchen',
         parts: [{ cents: 30000, category: 'exampleFees' }, { cents: 15000, category: '' }] },
       exampleExpense: sandboxBooking({ date: exampleDate, cents: -1, category: '' }),
     } });
@@ -379,6 +380,23 @@ export async function connectPlan({ sandbox = false } = {}) {
           transaction.set(references[index], { entries });
         }
         if (newCategory) transaction.set(categoryReference, { entries: { ...categories, [category]: newCategory } });
+      });
+    },
+    async saveFinanceComment(booking, comment) {
+      if (typeof comment !== 'string' || comment.length > 1000) throw new Error('Invalid booking comment.');
+      const reference = dataDoc('finance', booking.month);
+      await runTransaction(database, async transaction => {
+        const entries = (await transaction.get(reference)).data()?.entries ?? {};
+        const row = entries[booking.id];
+        if (!row || (row.comment ?? '') !== (booking.comment ?? '')) throw new Error('Booking comment changed.');
+        const next = { ...row };
+        if (comment) next.comment = comment;
+        else delete next.comment;
+        const updated = { ...entries, [booking.id]: next };
+        if (new TextEncoder().encode(JSON.stringify(updated)).length > 700000) {
+          throw new Error('Monthly booking storage limit exceeded.');
+        }
+        transaction.set(reference, { entries: updated });
       });
     },
     async saveFinanceSplit(booking, parts) {

@@ -107,7 +107,7 @@ export function validBookingSplit(cents, parts) {
 export function filterBookings(rows, categories, search, category) {
   const needle = search.trim().toLocaleLowerCase('de');
   return rows.filter(row => {
-    const matchesText = !needle || [row.party, row.purpose].some(value => value?.toLocaleLowerCase('de').includes(needle));
+    const matchesText = !needle || [row.party, row.purpose, row.comment].some(value => value?.toLocaleLowerCase('de').includes(needle));
     return matchesText && (category === null || bookingAllocations(row, categories).some(part =>
       part.category === category || (category && categories[part.category]?.parent === category)));
   });
@@ -149,17 +149,31 @@ export function balancesAtDates(anchor, rows, dates) {
   return balances;
 }
 
-export function financeBreakdown(rows, categories) {
-  const groups = new Map();
+export function financeBreakdown(rows, categories, selected = new Set()) {
+  const directions = new Map([['income', { name: 'Einnahmen', cents: 0, groups: new Map() }],
+    ['expense', { name: 'Ausgaben', cents: 0, groups: new Map() }]]);
+  const node = name => ({ name, cents: 0, bookings: new Map(), children: new Map() });
   for (const row of rows) {
-    const kind = row.cents < 0 ? 'Ausgaben' : 'Einnahmen';
+    const direction = directions.get(bookingKind(row.cents));
     for (const part of bookingAllocations(row, categories)) {
-      const key = JSON.stringify([kind, part.category]);
-      const entry = groups.get(key) ?? { kind, name: categoryPath(categories, part.category), cents: 0, bookings: new Map() };
-      entry.cents += part.cents;
+      const { category } = part;
+      const parent = categories[category]?.parent;
+      if (selected.size && !selected.has(category) && !selected.has(parent)) continue;
+      const root = parent || category;
+      const group = direction.groups.get(root) ?? node(categories[root]?.name ?? 'Ohne Kategorie');
+      direction.groups.set(root, group);
+      direction.cents += part.cents;
+      group.cents += part.cents;
+      let entry = group;
+      if (parent) {
+        entry = group.children.get(category) ?? node(categories[category].name);
+        group.children.set(category, entry);
+        entry.cents += part.cents;
+      }
       entry.bookings.set(row, (entry.bookings.get(row) ?? 0) + part.cents);
-      groups.set(key, entry);
     }
   }
-  return [...groups.values()].sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name, 'de'));
+  const sorted = map => [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  return [...directions.values()].map(direction => ({ ...direction, groups: sorted(direction.groups)
+    .map(group => ({ ...group, children: sorted(group.children) })) }));
 }

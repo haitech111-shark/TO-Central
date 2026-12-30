@@ -1,13 +1,14 @@
 import { balancesAtDates, bookingAllocations, bookingKind, categoryPath, filterBookings, financeBreakdown,
   financeCategoryBranch, financeFormatMessage, parseBankExport, parseFinanceAmount, parseFinanceBalance,
   validBookingSplit, validFinanceCategory } from './finances.mjs';
+import { calcMime, financeCalc, financePdf } from './finance-report.mjs';
 
 const currency = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
 const money = cents => currency.format(cents / 100);
 const dateLabel = iso => iso.split('-').reverse().join('.');
 const directions = { income: 'Einnahmen', expense: 'Ausgaben' };
 
-export function createFinanceView({ cloud, account, sandbox, html }) {
+export function createFinanceView({ cloud, account, sandbox, html, download }) {
   let target;
   let ledger;
   let activeYear;
@@ -20,6 +21,9 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
   let search = '';
   let categoryFilter = null;
   let split;
+  let commentEditor;
+  const reportCategories = new Set();
+  let reportFilterOpen = false;
 
   function options(categories, kind, current) {
     return Object.entries(categories).filter(([, category]) => category.kind === kind)
@@ -89,7 +93,7 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
 
   function bookingFilters(categories) {
     return `<div class="finance-filters">
-      <label>Suche <input type="search" data-booking-search placeholder="Empfänger oder Verwendungszweck" value="${html(search)}"></label>
+      <label>Suche <input type="search" data-booking-search placeholder="Empfänger, Verwendungszweck oder Kommentar" value="${html(search)}"></label>
       <label>Kategorie <select data-booking-filter>
         <option value="all">Alle Kategorien</option><option value=""${categoryFilter === '' ? ' selected' : ''}>Ohne Kategorie</option>
         ${Object.entries(directions).map(([kind, label]) => `<optgroup label="${label}">${options(categories, kind, categoryFilter)}</optgroup>`).join('')}
@@ -98,14 +102,33 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
 
   function bookingDescription(row) {
     return `<small>${html(dateLabel(row.date))}</small><strong>${html(row.party || row.type || 'Buchung')}</strong>
-      <span>${html(row.purpose)}</span>`;
+      <span>${html(row.purpose)}</span>${row.comment ? `<small class="finance-comment">${html(row.comment)}</small>` : ''}`;
   }
 
-  function breakdown(rows, categories) {
-    return `<div class="finance-breakdown">${financeBreakdown(rows, categories).map(group => `<details>
-      <summary><span><small>${group.kind}</small><strong>${html(group.name)}</strong></span><b>${money(group.cents)}</b></summary>
-      <ul class="finance-rows">${[...group.bookings].map(([row, cents]) => `<li><div>${bookingDescription(row)}</div>
-        <b>${money(cents)}</b></li>`).join('')}</ul></details>`).join('')}</div>`;
+  function breakdown(report, categories) {
+    const filterChoice = (id, name) => `<label class="checkbox"><input type="checkbox" data-report-category
+      value="${html(id)}"${reportCategories.has(id) ? ' checked' : ''}> ${html(name)}</label>`;
+    const categoryFilters = Object.entries(directions).map(([kind, name]) => `<fieldset><legend>${name}</legend>
+      ${Object.entries(categories).filter(([, entry]) => entry.kind === kind).sort(([a], [b]) =>
+        categoryPath(categories, a).localeCompare(categoryPath(categories, b), 'de')).map(([id]) => filterChoice(id, categoryPath(categories, id))).join('')}
+      </fieldset>`).join('');
+    function groupDetails(group, children = []) {
+      return `<details><summary><strong>${html(group.name)}</strong><b>${money(group.cents)}</b></summary>
+        ${group.bookings.size ? `<ul class="finance-rows">${[...group.bookings].map(([row, cents]) => `<li><div>${bookingDescription(row)}</div>
+          <b>${money(cents)}</b></li>`).join('')}</ul>` : ''}
+        ${children.map(child => groupDetails(child)).join('')}
+        <p class="finance-report-total">Summe ${html(group.name)} <b>${money(group.cents)}</b></p></details>`;
+    }
+    return `<div class="finance-report-toolbar"><details data-report-filter${reportFilterOpen ? ' open' : ''}>
+      <summary>Auswertung nach Kategorien filtern${reportCategories.size ? ` (${reportCategories.size})` : ''}</summary>
+      <div class="finance-report-choices">${categoryFilters}${filterChoice('', 'Ohne Kategorie')}</div>
+      ${reportCategories.size ? '<button type="button" data-clear-report>Filter zurücksetzen</button>' : ''}</details>
+      <div class="actions"><button type="button" data-finance-export="calc">Calc-Datei</button>
+        <button type="button" data-finance-export="pdf">PDF-Report</button></div></div>
+      <div class="finance-breakdown">${report.map(direction => `<section class="finance-report-direction">
+        <h2>${direction.name}</h2>${direction.groups.length ? direction.groups.map(group => groupDetails(group, group.children)).join('')
+          : '<p>Keine passenden Buchungen.</p>'}
+        <p class="finance-report-total">Summe ${direction.name} <b>${money(direction.cents)}</b></p></section>`).join('')}</div>`;
   }
 
   function splitEditor(categories) {
@@ -147,6 +170,8 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
     const selected = filtered.filter(row => !row.parts && marked.has(row.id));
     const kind = selected.length ? bookingKind(selected[0].cents) : '';
     const mixed = selected.some(row => bookingKind(row.cents) !== kind);
+    for (const id of reportCategories) if (id && !Object.hasOwn(categories, id)) reportCategories.delete(id);
+    const report = section === 'totals' ? financeBreakdown(visible, categories, reportCategories) : undefined;
     target.innerHTML = `<section class="finance-view"><header><div><h1>Finanzen</h1></div>
       <button type="button" class="primary" data-bank-import${busy ? ' disabled' : ''}>Bankumsätze importieren</button>
       <input type="file" data-bank-file accept=".csv,text/csv" hidden>
@@ -158,11 +183,11 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
         <select data-finance-year${years.length ? '' : ' disabled'}>${years.map(year =>
           `<option value="${html(year)}"${year === activeYear ? ' selected' : ''}>${html(year)}</option>`).join('')}</select></label>
       ${balancePanel(balance, balances.get(openingDate), openingDate)}
+      ${section === 'totals' ? breakdown(report, categories) : `
       <dl class="finance-summary"><div><dt>Einnahmen</dt><dd>${money(income)}</dd></div>
         <div><dt>Ausgaben</dt><dd>${money(expenses)}</dd></div>
         <div><dt>Saldo der Buchungen</dt><dd>${money(income + expenses)}</dd></div></dl>
-      ${section === 'totals' ? (!visible.length ? '<p>Es sind noch keine Buchungen vorhanden.</p>' : breakdown(visible, categories))
-    : `${bookingFilters(categories)}
+      ${bookingFilters(categories)}
       ${editor?.bookings ? categoryEditor() : ''}
       ${selected.length ? `<div class="finance-batch"><strong>${selected.length} ausgewählt</strong>
         <select data-batch-category aria-label="Kategorie für markierte Buchungen"${busy ? ' disabled' : ''}>
@@ -180,6 +205,7 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
           ${marked.has(row.id) ? 'checked' : ''}${busy ? ' disabled' : ''}>`}
         <div><small>${html(dateLabel(row.date))}${row.valueDate && row.valueDate !== row.date ? ' · Wertstellung ' + html(dateLabel(row.valueDate)) : ''}</small>
         <strong>${html(row.party || row.type || 'Buchung')}</strong><span>${html(row.purpose)}</span>
+        ${row.comment ? `<small class="finance-comment">${html(row.comment)}</small>` : ''}
         ${balances.has(row.date) ? `<small>Berechneter Tagesendstand: ${money(balances.get(row.date))}</small>` : ''}</div>
         <b class="${row.cents < 0 ? 'finance-expense' : 'finance-income'}">${money(row.cents)}</b>
         <div class="finance-booking-actions">${row.parts ? `<small>${bookingAllocations(row, categories).map(part =>
@@ -189,7 +215,12 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
           <option value="new-category">+ Kategorie anlegen</option>
         </select>`}
         <button type="button" data-split-booking="${index}"${busy ? ' disabled' : ''}>${row.parts ? 'Aufteilung bearbeiten' : 'Buchung aufteilen'}</button>
-        </div>${split?.row.id === row.id ? splitEditor(categories) : ''}</li>`).join('')}</ul>`}`}</section>`;
+        <button type="button" data-comment-booking="${index}"${busy ? ' disabled' : ''}>${row.comment ? 'Kommentar bearbeiten' : '+ Kommentar'}</button>
+        </div>${split?.row.id === row.id ? splitEditor(categories) : ''}
+        ${commentEditor?.row.id === row.id ? `<form data-comment-form class="finance-category-form">
+          <label>Buchungskommentar <textarea name="comment" rows="3" maxlength="1000">${html(commentEditor.text)}</textarea></label>
+          <div class="actions"><button class="primary"${busy ? ' disabled' : ''}>Kommentar speichern</button>
+          <button type="button" data-cancel-comment>Abbrechen</button></div></form>` : ''}</li>`).join('')}</ul>`}`}</section>`;
 
     const file = target.querySelector('[data-bank-file]');
     target.querySelector('[data-bank-import]').onclick = () => file.click();
@@ -208,11 +239,13 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
       section = button.dataset.financeSection;
       editor = undefined;
       split = undefined;
+      commentEditor = undefined;
       draw();
     };
     const year = target.querySelector('[data-finance-year]');
-    if (year) year.onchange = () => { activeYear = year.value; marked.clear(); editor = undefined; split = undefined; draw(); };
+    if (year) year.onchange = () => { activeYear = year.value; marked.clear(); editor = undefined; split = undefined; commentEditor = undefined; draw(); };
     if (year) bindBalance();
+    if (section === 'totals') bindReport(report, categories);
     if (section === 'bookings') bindBookingFilters();
     for (const checkbox of target.querySelectorAll('[data-mark-booking]')) checkbox.onchange = () => {
       const { id } = filtered[Number(checkbox.dataset.markBooking)];
@@ -236,15 +269,79 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
       else assignCategories([row], select.value);
     };
     if (section === 'categories') bindCategories(categories, rows);
-    if (section === 'bookings') bindSplit(filtered, categories);
+    if (section === 'bookings') { bindSplit(filtered, categories); bindComments(filtered); }
     bindCategoryEditor(categories);
   }
 
   function openEditor(next) {
     editor = next;
+    commentEditor = undefined;
+    split = undefined;
     status = '';
     draw();
     target.querySelector('[data-category-form] [name="name"]')?.focus();
+  }
+
+  function bindReport(report, categories) {
+    const filter = target.querySelector('[data-report-filter]');
+    const update = () => {
+      reportFilterOpen = filter.open;
+      draw();
+    };
+    for (const checkbox of filter.querySelectorAll('[data-report-category]')) {
+      checkbox.onchange = () => {
+        if (checkbox.checked) reportCategories.add(checkbox.value);
+        else reportCategories.delete(checkbox.value);
+        update();
+        [...target.querySelectorAll('[data-report-category]')].find(item => item.value === checkbox.value)?.focus();
+      };
+    }
+    const reset = filter.querySelector('[data-clear-report]');
+    if (reset) reset.onclick = () => { reportCategories.clear(); update(); };
+    const title = `Törn On! · Finanzen${activeYear ? ' ' + activeYear : ''}${sandbox ? ' · Testumgebung' : ''}`;
+    const selection = reportCategories.size ? [...reportCategories].map(id => categoryPath(categories, id)).join(', ') : 'Alle Kategorien';
+    const filename = `TO-Finanzen-${sandbox ? 'Test-' : ''}${activeYear ?? 'Auswertung'}`;
+    for (const button of target.querySelectorAll('[data-finance-export]')) button.onclick = async () => {
+      if (button.disabled) return;
+      button.disabled = true;
+      try {
+        if (button.dataset.financeExport === 'calc') download(financeCalc(report, title, selection), calcMime, filename + '.fods');
+        else download(await financePdf(globalThis.PDFLib, report, title, selection), 'application/pdf', filename + '.pdf');
+      } catch {
+        status = 'Die Auswertung konnte nicht exportiert werden.';
+        reportFilterOpen = filter.open;
+        draw();
+      } finally {
+        button.disabled = false;
+      }
+    };
+  }
+
+  function bindComments(rows) {
+    for (const button of target.querySelectorAll('[data-comment-booking]')) {
+      button.onclick = () => {
+        const row = rows[Number(button.dataset.commentBooking)];
+        commentEditor = { row, text: row.comment ?? '' };
+        split = undefined;
+        editor = undefined;
+        status = '';
+        draw();
+        target.querySelector('[data-comment-form] textarea')?.focus();
+      };
+    }
+    const form = target.querySelector('[data-comment-form]');
+    if (!form) return;
+    form.querySelector('[data-cancel-comment]').onclick = () => { commentEditor = undefined; draw(); };
+    form.elements.comment.oninput = () => { commentEditor.text = form.elements.comment.value; };
+    form.onsubmit = event => {
+      event.preventDefault();
+      const { row, text } = commentEditor;
+      void perform(async () => {
+        await cloud.saveFinanceComment(row, text.trim());
+        commentEditor = undefined;
+        return 'Kommentar gespeichert.';
+      }, 'Der Kommentar konnte nicht gespeichert werden. Prüfe, ob er inzwischen geändert wurde.');
+    };
   }
 
   function bindBookingFilters() {
@@ -255,6 +352,7 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
       marked.clear();
       split = undefined;
       editor = undefined;
+      commentEditor = undefined;
       const { selectionStart, selectionEnd } = input;
       draw();
       const next = target.querySelector('[data-booking-search]');
@@ -269,6 +367,7 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
       marked.clear();
       split = undefined;
       editor = undefined;
+      commentEditor = undefined;
       draw();
       target.querySelector('[data-booking-filter]').focus({ preventScroll: true });
     };
@@ -285,6 +384,7 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
         if (!row.parts) parts.push({ amount: '', category: '' });
         split = { row, parts };
         editor = undefined;
+        commentEditor = undefined;
         status = '';
         draw();
         target.querySelector('[data-split-form] [name="amount"]')?.focus();

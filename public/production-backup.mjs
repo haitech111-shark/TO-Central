@@ -22,7 +22,10 @@ export function readProductionBackup(value) {
       || Array.isArray(data.entries) || Object.keys(data).length !== 1)) throw new Error('Invalid finance document.');
     if (path === 'finance/balance' && !validFinanceBalance(data.entries)) throw new Error('Invalid finance balance.');
     if (/^finance\/\d/.test(path) && Object.values(data.entries).some(row =>
-      row?.parts !== undefined && !validBookingSplit(row.cents, row.parts))) throw new Error('Invalid finance split.');
+      (row?.parts !== undefined && !validBookingSplit(row.cents, row.parts))
+      || (row?.comment !== undefined && (typeof row.comment !== 'string' || row.comment.length > 1000)))) {
+      throw new Error('Invalid finance booking details.');
+    }
     if (path.startsWith('gigs/') && ('historyVersion' in data || 'calendarSync' in data)) throw new Error('Invalid gig runtime state.');
     for (const field of backupTimestampFields) {
       if (data[field] != null && (!Number.isFinite(data[field])
