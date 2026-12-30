@@ -6,7 +6,8 @@ test('production backups round-trip private gig history and open and completed p
   const documents = new Map([
     ['finance/categories', { entries: { fee: { name: 'Gagen', kind: 'income', parent: '' } } }],
     ['finance/balance', { entries: { date: '2026-12-30', cents: 245000 } }],
-    ['finance/2026-12', { entries: { booking: { date: '2026-12-30', cents: 10000, category: 'fee' } } }],
+    ['finance/2026-12', { entries: { booking: { date: '2026-12-30', cents: 10000, category: 'fee',
+      parts: [{ cents: 8000, category: 'fee' }, { cents: 2000, category: '' }] } } }],
     ['gigSettings/contractFolders', { sentContracts: { id: 'folder-1', name: 'Gesendet' },
       signedContracts: { id: 'folder-2', name: 'Unterschrieben' } }],
     ['plans/band', { revision: 1, plan: JSON.stringify({ version: 1, id: 'band', sets: [],

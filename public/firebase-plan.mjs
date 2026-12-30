@@ -7,7 +7,8 @@ import {
   query, runTransaction, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch,
 } from 'https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js';
 import { readPlan } from './planner.mjs';
-import { bookingKind, financeCategoryBranch, mergeBookings, sandboxBooking, validFinanceBalance, validFinanceCategory } from './finances.mjs';
+import { bookingKind, financeCategoryBranch, mergeBookings, sandboxBooking, validBookingSplit,
+  validFinanceBalance, validFinanceCategory } from './finances.mjs';
 import { needsCalendarSync } from './gig-calendar.mjs';
 import { calendarEventsScope } from './google-calendar.mjs';
 import { changeGigChecklist, preparePlanning, statusHistory } from './gigs.mjs';
@@ -122,9 +123,11 @@ export async function connectPlan({ sandbox = false } = {}) {
     if (setlist.exists()) await stage(['plans', 'band'], setlist.data());
     const exampleDate = new Date().toISOString().slice(0, 10);
     await stage(['finance', exampleDate.slice(0, 7)], { entries: {
-      exampleIncome: sandboxBooking({ date: exampleDate, cents: 1, category: '' }),
+      exampleIncome: { ...sandboxBooking({ date: exampleDate, cents: 1, category: '' }),
+        parts: [{ cents: 30000, category: 'exampleFees' }, { cents: 15000, category: '' }] },
       exampleExpense: sandboxBooking({ date: exampleDate, cents: -1, category: '' }),
     } });
+    await stage(['finance', 'categories'], { entries: { exampleFees: { name: 'Beispiel-Gage', kind: 'income', parent: '' } } });
     await stage(['finance', 'balance'], { entries: { date: exampleDate, cents: 245000 } });
     if (settings.exists()) await stage(['gigSettings', 'pollParticipants'], settings.data());
     if (contractFolders.exists()) await stage(['gigSettings', 'contractFolders'], Object.fromEntries(
@@ -368,7 +371,7 @@ export async function connectPlan({ sandbox = false } = {}) {
           for (const { id, previous } of bookings) {
             const row = entries[id];
             const current = row && Object.hasOwn(categories, row.category) ? row.category : '';
-            if (!row || current !== previous || (category && selected?.kind !== bookingKind(row.cents))) {
+            if (!row || row.parts || current !== previous || (category && selected?.kind !== bookingKind(row.cents))) {
               throw new Error('The bookings or categories changed.');
             }
             entries[id] = { ...row, category };
@@ -376,6 +379,34 @@ export async function connectPlan({ sandbox = false } = {}) {
           transaction.set(references[index], { entries });
         }
         if (newCategory) transaction.set(categoryReference, { entries: { ...categories, [category]: newCategory } });
+      });
+    },
+    async saveFinanceSplit(booking, parts) {
+      const reference = dataDoc('finance', booking.month);
+      await runTransaction(database, async transaction => {
+        const [snapshot, categorySnapshot] = await Promise.all([
+          transaction.get(reference), transaction.get(dataDoc('finance', 'categories')),
+        ]);
+        const entries = snapshot.data()?.entries ?? {};
+        const row = entries[booking.id];
+        const categories = categorySnapshot.data()?.entries ?? {};
+        const currentCategory = row && Object.hasOwn(categories, row.category) ? row.category : '';
+        if (!row || row.cents !== booking.cents || currentCategory !== booking.category
+          || compareBackupDocument(row.parts) !== compareBackupDocument(booking.parts)) {
+          throw new Error('Booking changed.');
+        }
+        if (parts && (!validBookingSplit(row.cents, parts) || parts.some(part =>
+          part.category && categories[part.category]?.kind !== bookingKind(row.cents)))) {
+          throw new Error('Invalid booking split.');
+        }
+        const next = { ...row };
+        if (parts) next.parts = parts;
+        else delete next.parts;
+        const updated = { ...entries, [booking.id]: next };
+        if (new TextEncoder().encode(JSON.stringify(updated)).length > 700000) {
+          throw new Error('Monthly booking storage limit exceeded.');
+        }
+        transaction.set(reference, { entries: updated });
       });
     },
     async exportProduction() {

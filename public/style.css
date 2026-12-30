@@ -609,10 +609,21 @@ body[data-environment="test"] {
 .finance-balance form { margin: 0; }
 .finance-bookings li { grid-template-columns: max-content minmax(0, 1fr) max-content minmax(9rem, 13rem); }
 .finance-bookings input[type="checkbox"] { width: 1.25rem; height: 1.25rem; accent-color: var(--accent); }
+.finance-filters, .finance-split-part { display: flex; flex-wrap: wrap; align-items: end; gap: .55rem 1rem; margin-block: .7rem; }
+.finance-filters label, .finance-split-part label { display: grid; flex: 1 1 10rem; min-width: 0; gap: .25rem; }
+.finance-bookings li > .finance-booking-actions { display: grid; gap: .35rem; }
+.finance-bookings form[data-split-form] { grid-column: 1 / -1; margin: 0; max-width: none; }
+.finance-breakdown { display: grid; gap: .55rem; }
+.finance-breakdown details { padding: .65rem; border: 1px solid var(--line); border-radius: .6rem; }
+.finance-breakdown summary { cursor: pointer; }
+.finance-breakdown summary span { display: inline-flex; flex-wrap: wrap; gap: .4rem; overflow-wrap: anywhere; }
+.finance-breakdown summary b { float: inline-end; margin-inline-start: .55rem; }
+.finance-breakdown .finance-rows li { grid-template-columns: minmax(0, 1fr) max-content; }
 .finance-view select, .finance-view input { min-width: 0; max-width: 100%; }
 @media (max-width: 620px) {
   .finance-rows li { grid-template-columns: minmax(0, 1fr) max-content; }
   .finance-bookings li { grid-template-columns: max-content minmax(0, 1fr) max-content; }
+  .finance-bookings li > .finance-booking-actions { grid-column: 2 / -1; }
   .finance-rows select { grid-column: 1 / -1; width: 100%; }
   .finance-view button, .finance-view select { min-height: 44px; }
 }

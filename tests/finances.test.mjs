@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { balancesAtDates, financeTotals, mergeBookings, parseBankExport, parseFinanceBalance, sandboxBooking } from '../public/finances.mjs';
+import { balancesAtDates, filterBookings, financeBreakdown, mergeBookings, parseBankExport, parseFinanceBalance,
+  sandboxBooking, validBookingSplit } from '../public/finances.mjs';
 
 const header = '"Auftragskonto";"Buchungstag";"Valutadatum";"Buchungstext";"Verwendungszweck";"Glaeubiger ID";"Mandatsreferenz";"Kundenreferenz (End-to-End)";"Sammlerreferenz";"Lastschrift Ursprungsbetrag";"Auslagenersatz Ruecklastschrift";"Beguenstigter/Zahlungspflichtiger";"Kontonummer/IBAN";"BIC (SWIFT-Code)";"Betrag";"Waehrung";"Info"';
 const parse = (...rows) => parseBankExport(new TextEncoder().encode([header, ...rows].join('\r\n')));
@@ -46,11 +47,27 @@ test('overlapping imports preserve assigned categories', () => {
 test('yearly breakdown groups subcategories and sandbox hides value and counterparty', () => {
   const [booking] = parse(row);
   const { identity, ...entry } = booking;
-  const groups = financeTotals([{ ...entry, category: 'mark' }], {
+  const groups = financeBreakdown([{ ...entry, category: 'mark' }], {
     fee: { name: 'Gagen', kind: 'income' },
     mark: { name: 'Mark', parent: 'fee', kind: 'income' },
   });
-  assert.deepEqual(groups, [{ kind: 'Einnahmen', name: 'Gagen / Mark', cents: 123456 }]);
+  assert.deepEqual(groups.map(({ kind, name, cents }) => ({ kind, name, cents })),
+    [{ kind: 'Einnahmen', name: 'Gagen / Mark', cents: 123456 }]);
   assert.equal(sandboxBooking(entry).cents, 45000);
   assert.equal(sandboxBooking(entry).purpose, 'Beispielbuchung');
+});
+
+test('split amounts are allocated exactly once and incomplete splits remain filterable', () => {
+  const categories = { technique: { name: 'Technik', kind: 'expense' }, lights: { name: 'Licht', parent: 'technique', kind: 'expense' } };
+  const parts = [{ cents: -8000, category: 'lights' }, { cents: -2000, category: '' }];
+  const row = { cents: -10000, party: 'Musikhaus', purpose: 'Bühnenlicht und Ersatzkabel', parts };
+  assert.equal(validBookingSplit(row.cents, parts), true);
+  assert.equal(validBookingSplit(row.cents, [{ ...parts[0], cents: 8000 }, parts[1]]), false);
+  assert.equal(validBookingSplit(-9999, parts), false);
+  assert.deepEqual(filterBookings([row], categories, 'ERSATZKABEL', ''), [row]);
+  assert.deepEqual(filterBookings([row], categories, 'musikhaus', 'technique'), [row]);
+  assert.deepEqual(filterBookings([row], categories, 'andere Buchung', null), []);
+  const groups = financeBreakdown([row], categories);
+  assert.equal(groups.reduce((sum, group) => sum + group.cents, 0), row.cents);
+  assert.equal(groups.find(group => group.name === 'Technik / Licht').bookings.get(row), -8000);
 });

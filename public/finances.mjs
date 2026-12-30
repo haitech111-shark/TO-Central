@@ -92,6 +92,27 @@ export function financeCategoryBranch(categories, id) {
 
 export const bookingKind = cents => cents < 0 ? 'expense' : 'income';
 
+export function bookingAllocations(row, categories) {
+  const parts = row.parts ?? [{ cents: row.cents, category: row.category }];
+  return parts.map(part => ({ ...part, category: Object.hasOwn(categories, part.category) ? part.category : '' }));
+}
+
+export function validBookingSplit(cents, parts) {
+  if (!Array.isArray(parts) || parts.length < 2 || parts.length > 30) return false;
+  return parts.every(part => part && Number.isSafeInteger(part.cents) && part.cents !== 0
+    && bookingKind(part.cents) === bookingKind(cents) && typeof part.category === 'string')
+    && parts.reduce((sum, part) => sum + part.cents, 0) === cents;
+}
+
+export function filterBookings(rows, categories, search, category) {
+  const needle = search.trim().toLocaleLowerCase('de');
+  return rows.filter(row => {
+    const matchesText = !needle || [row.party, row.purpose].some(value => value?.toLocaleLowerCase('de').includes(needle));
+    return matchesText && (category === null || bookingAllocations(row, categories).some(part =>
+      part.category === category || (category && categories[part.category]?.parent === category)));
+  });
+}
+
 export function validFinanceBalance(balance) {
   const date = balance?.date;
   const parsed = new Date(date + 'T00:00:00Z');
@@ -100,12 +121,16 @@ export function validFinanceBalance(balance) {
 }
 
 export function parseFinanceBalance(date, amount) {
+  const balance = { date, cents: parseFinanceAmount(amount) };
+  return validFinanceBalance(balance) ? balance : undefined;
+}
+
+export function parseFinanceAmount(amount) {
   const value = amount.trim();
   if (!/^[+-]?(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d{1,2})?$/.test(value)) return undefined;
   const [whole, fraction = ''] = value.split(',');
   const cents = Number(whole.replaceAll('.', '') + fraction.padEnd(2, '0'));
-  const balance = { date, cents };
-  return validFinanceBalance(balance) ? balance : undefined;
+  return Number.isSafeInteger(cents) ? cents : undefined;
 }
 
 export function balancesAtDates(anchor, rows, dates) {
@@ -124,15 +149,17 @@ export function balancesAtDates(anchor, rows, dates) {
   return balances;
 }
 
-export function financeTotals(rows, categories) {
+export function financeBreakdown(rows, categories) {
   const groups = new Map();
   for (const row of rows) {
     const kind = row.cents < 0 ? 'Ausgaben' : 'Einnahmen';
-    const name = categoryPath(categories, row.category);
-    const key = JSON.stringify([kind, name]);
-    const entry = groups.get(key) ?? { kind, name, cents: 0 };
-    entry.cents += row.cents;
-    groups.set(key, entry);
+    for (const part of bookingAllocations(row, categories)) {
+      const key = JSON.stringify([kind, part.category]);
+      const entry = groups.get(key) ?? { kind, name: categoryPath(categories, part.category), cents: 0, bookings: new Map() };
+      entry.cents += part.cents;
+      entry.bookings.set(row, (entry.bookings.get(row) ?? 0) + part.cents);
+      groups.set(key, entry);
+    }
   }
   return [...groups.values()].sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name, 'de'));
 }

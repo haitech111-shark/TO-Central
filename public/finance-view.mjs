@@ -1,5 +1,6 @@
-import { balancesAtDates, bookingKind, categoryPath, financeCategoryBranch, financeFormatMessage,
-  financeTotals, parseBankExport, parseFinanceBalance, validFinanceCategory } from './finances.mjs';
+import { balancesAtDates, bookingAllocations, bookingKind, categoryPath, filterBookings, financeBreakdown,
+  financeCategoryBranch, financeFormatMessage, parseBankExport, parseFinanceAmount, parseFinanceBalance,
+  validBookingSplit, validFinanceCategory } from './finances.mjs';
 
 const currency = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' });
 const money = cents => currency.format(cents / 100);
@@ -16,6 +17,9 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
   let editor;
   const marked = new Set();
   let editingBalance = false;
+  let search = '';
+  let categoryFilter = null;
+  let split;
 
   function options(categories, kind, current) {
     return Object.entries(categories).filter(([, category]) => category.kind === kind)
@@ -54,7 +58,11 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
   function categoryManager(categories, rows) {
     const entries = Object.entries(categories).sort(([, a], [, b]) => a.name.localeCompare(b.name, 'de'));
     const usage = new Map();
-    for (const { category } of rows) usage.set(category, (usage.get(category) ?? 0) + 1);
+    for (const row of rows) {
+      for (const category of new Set(bookingAllocations(row, categories).map(part => part.category))) {
+        usage.set(category, (usage.get(category) ?? 0) + 1);
+      }
+    }
     const renderEntry = ([id, category], children = []) => {
       const label = html(categoryPath(categories, id));
       const count = usage.get(id) ?? 0;
@@ -79,6 +87,46 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
       }).join('')}</div>`;
   }
 
+  function bookingFilters(categories) {
+    return `<div class="finance-filters">
+      <label>Suche <input type="search" data-booking-search placeholder="Empfänger oder Verwendungszweck" value="${html(search)}"></label>
+      <label>Kategorie <select data-booking-filter>
+        <option value="all">Alle Kategorien</option><option value=""${categoryFilter === '' ? ' selected' : ''}>Ohne Kategorie</option>
+        ${Object.entries(directions).map(([kind, label]) => `<optgroup label="${label}">${options(categories, kind, categoryFilter)}</optgroup>`).join('')}
+      </select></label></div>`;
+  }
+
+  function bookingDescription(row) {
+    return `<small>${html(dateLabel(row.date))}</small><strong>${html(row.party || row.type || 'Buchung')}</strong>
+      <span>${html(row.purpose)}</span>`;
+  }
+
+  function breakdown(rows, categories) {
+    return `<div class="finance-breakdown">${financeBreakdown(rows, categories).map(group => `<details>
+      <summary><span><small>${group.kind}</small><strong>${html(group.name)}</strong></span><b>${money(group.cents)}</b></summary>
+      <ul class="finance-rows">${[...group.bookings].map(([row, cents]) => `<li><div>${bookingDescription(row)}</div>
+        <b>${money(cents)}</b></li>`).join('')}</ul></details>`).join('')}</div>`;
+  }
+
+  function splitEditor(categories) {
+    const disabled = busy ? ' disabled' : '';
+    return `<form data-split-form class="finance-category-form">
+      <h2>Buchung aufteilen</h2><p>${html(split.row.party || split.row.type || 'Buchung')} · ${money(split.row.cents)}</p>
+      ${split.parts.map((part, index) => `<div class="finance-split-part">
+        <label>Teilbetrag ${index + 1} <input name="amount" required inputmode="decimal" value="${html(part.amount)}"></label>
+        <label>Kategorie ${index + 1} <select name="category"><option value="">Ohne Kategorie</option>
+          ${options(categories, bookingKind(split.row.cents), part.category)}</select></label>
+        ${split.parts.length > 2 ? `<button type="button" data-remove-part="${index}"${disabled}>Teil ${index + 1} entfernen</button>` : ''}
+      </div>`).join('')}
+      <p data-split-remainder role="status"></p>
+      <div class="actions">
+        <button type="button" data-add-part${busy || split.parts.length >= 30 ? ' disabled' : ''}>+ Teilbetrag</button>
+        <button class="primary"${disabled}>Aufteilung speichern</button>
+        ${split.row.parts ? `<button type="button" data-reset-split${disabled}>Aufteilung aufheben</button>` : ''}
+        <button type="button" data-cancel-split${disabled}>Abbrechen</button>
+      </div></form>`;
+  }
+
   function draw() {
     if (!target) return;
     if (!ledger) {
@@ -94,7 +142,9 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
     const expenses = visible.filter(row => row.cents < 0).reduce((sum, row) => sum + row.cents, 0);
     const openingDate = activeYear ? `${Number(activeYear) - 1}-12-31` : '';
     const balances = balancesAtDates(balance, rows, [...visible.map(row => row.date), openingDate].filter(Boolean));
-    const selected = visible.filter(row => marked.has(row.id));
+    if (categoryFilter && !Object.hasOwn(categories, categoryFilter)) categoryFilter = null;
+    const filtered = filterBookings(visible, categories, search, categoryFilter);
+    const selected = filtered.filter(row => !row.parts && marked.has(row.id));
     const kind = selected.length ? bookingKind(selected[0].cents) : '';
     const mixed = selected.some(row => bookingKind(row.cents) !== kind);
     target.innerHTML = `<section class="finance-view"><header><div><h1>Finanzen</h1></div>
@@ -111,10 +161,9 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
       <dl class="finance-summary"><div><dt>Einnahmen</dt><dd>${money(income)}</dd></div>
         <div><dt>Ausgaben</dt><dd>${money(expenses)}</dd></div>
         <div><dt>Saldo der Buchungen</dt><dd>${money(income + expenses)}</dd></div></dl>
-      ${!visible.length ? '<p>Es sind noch keine Buchungen vorhanden.</p>' : section === 'totals'
-    ? `<ul class="finance-rows">${financeTotals(visible, categories).map(group => `<li><div><small>${group.kind}</small>
-        <strong>${html(group.name)}</strong></div><b>${money(group.cents)}</b></li>`).join('')}</ul>`
-    : `${editor?.bookings ? categoryEditor() : ''}
+      ${section === 'totals' ? (!visible.length ? '<p>Es sind noch keine Buchungen vorhanden.</p>' : breakdown(visible, categories))
+    : `${bookingFilters(categories)}
+      ${editor?.bookings ? categoryEditor() : ''}
       ${selected.length ? `<div class="finance-batch"><strong>${selected.length} ausgewählt</strong>
         <select data-batch-category aria-label="Kategorie für markierte Buchungen"${busy ? ' disabled' : ''}>
           <option value="" disabled selected>Kategorie wählen</option>
@@ -125,17 +174,22 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
         <button type="button" data-clear-batch>Auswahl aufheben</button>
         ${mixed ? '<small>Wähle für eine gemeinsame Kategorie nur Einnahmen oder nur Ausgaben aus.</small>' : ''}
       </div>` : ''}
-      <ul class="finance-rows finance-bookings">${visible.map((row, index) => `<li>
-        <input type="checkbox" data-mark-booking="${index}" aria-label="Buchung markieren: ${html(row.party || row.type || 'Buchung')} am ${html(dateLabel(row.date))}"
-          ${marked.has(row.id) ? 'checked' : ''}${busy ? ' disabled' : ''}>
+      ${!filtered.length ? `<p>${visible.length ? 'Keine passenden Buchungen gefunden.' : 'Es sind noch keine Buchungen vorhanden.'}</p>` : ''}
+      <ul class="finance-rows finance-bookings">${filtered.map((row, index) => `<li>
+        ${row.parts ? '<span aria-hidden="true"></span>' : `<input type="checkbox" data-mark-booking="${index}" aria-label="Buchung markieren: ${html(row.party || row.type || 'Buchung')} am ${html(dateLabel(row.date))}"
+          ${marked.has(row.id) ? 'checked' : ''}${busy ? ' disabled' : ''}>`}
         <div><small>${html(dateLabel(row.date))}${row.valueDate && row.valueDate !== row.date ? ' · Wertstellung ' + html(dateLabel(row.valueDate)) : ''}</small>
         <strong>${html(row.party || row.type || 'Buchung')}</strong><span>${html(row.purpose)}</span>
         ${balances.has(row.date) ? `<small>Berechneter Tagesendstand: ${money(balances.get(row.date))}</small>` : ''}</div>
         <b class="${row.cents < 0 ? 'finance-expense' : 'finance-income'}">${money(row.cents)}</b>
+        <div class="finance-booking-actions">${row.parts ? `<small>${bookingAllocations(row, categories).map(part =>
+          `${html(categoryPath(categories, part.category))} · ${money(part.cents)}`).join('<br>')}</small>` : `
         <select data-booking="${index}" aria-label="Kategorie für ${html(row.party || row.type || 'Buchung')} am ${html(dateLabel(row.date))}"${busy ? ' disabled' : ''}>
           <option value="">Ohne Kategorie</option>${options(categories, bookingKind(row.cents), row.category)}
           <option value="new-category">+ Kategorie anlegen</option>
-        </select></li>`).join('')}</ul>`}`}</section>`;
+        </select>`}
+        <button type="button" data-split-booking="${index}"${busy ? ' disabled' : ''}>${row.parts ? 'Aufteilung bearbeiten' : 'Buchung aufteilen'}</button>
+        </div>${split?.row.id === row.id ? splitEditor(categories) : ''}</li>`).join('')}</ul>`}`}</section>`;
 
     const file = target.querySelector('[data-bank-file]');
     target.querySelector('[data-bank-import]').onclick = () => file.click();
@@ -153,13 +207,15 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
     for (const button of target.querySelectorAll('[data-finance-section]')) button.onclick = () => {
       section = button.dataset.financeSection;
       editor = undefined;
+      split = undefined;
       draw();
     };
     const year = target.querySelector('[data-finance-year]');
-    if (year) year.onchange = () => { activeYear = year.value; marked.clear(); editor = undefined; draw(); };
+    if (year) year.onchange = () => { activeYear = year.value; marked.clear(); editor = undefined; split = undefined; draw(); };
     if (year) bindBalance();
+    if (section === 'bookings') bindBookingFilters();
     for (const checkbox of target.querySelectorAll('[data-mark-booking]')) checkbox.onchange = () => {
-      const { id } = visible[Number(checkbox.dataset.markBooking)];
+      const { id } = filtered[Number(checkbox.dataset.markBooking)];
       if (checkbox.checked) marked.add(id);
       else marked.delete(id);
       draw();
@@ -175,11 +231,12 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
       };
     }
     for (const select of target.querySelectorAll('[data-booking]')) select.onchange = () => {
-      const row = visible[Number(select.dataset.booking)];
+      const row = filtered[Number(select.dataset.booking)];
       if (select.value === 'new-category') openEditor({ kind: bookingKind(row.cents), bookings: [row] });
       else assignCategories([row], select.value);
     };
     if (section === 'categories') bindCategories(categories, rows);
+    if (section === 'bookings') bindSplit(filtered, categories);
     bindCategoryEditor(categories);
   }
 
@@ -188,6 +245,106 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
     status = '';
     draw();
     target.querySelector('[data-category-form] [name="name"]')?.focus();
+  }
+
+  function bindBookingFilters() {
+    const input = target.querySelector('[data-booking-search]');
+    const update = () => {
+      if (search === input.value) return;
+      search = input.value;
+      marked.clear();
+      split = undefined;
+      editor = undefined;
+      const { selectionStart, selectionEnd } = input;
+      draw();
+      const next = target.querySelector('[data-booking-search]');
+      next.focus({ preventScroll: true });
+      next.setSelectionRange(selectionStart, selectionEnd);
+    };
+    input.oninput = event => { if (!event.isComposing) update(); };
+    input.oncompositionend = update;
+    const filter = target.querySelector('[data-booking-filter]');
+    filter.onchange = () => {
+      categoryFilter = filter.value === 'all' ? null : filter.value;
+      marked.clear();
+      split = undefined;
+      editor = undefined;
+      draw();
+      target.querySelector('[data-booking-filter]').focus({ preventScroll: true });
+    };
+  }
+
+  function bindSplit(rows, categories) {
+    const amountText = cents => (Math.abs(cents) / 100).toFixed(2).replace('.', ',');
+    for (const button of target.querySelectorAll('[data-split-booking]')) {
+      button.onclick = () => {
+        const row = rows[Number(button.dataset.splitBooking)];
+        const parts = bookingAllocations(row, categories).map(part => ({
+          amount: amountText(part.cents), category: part.category,
+        }));
+        if (!row.parts) parts.push({ amount: '', category: '' });
+        split = { row, parts };
+        editor = undefined;
+        status = '';
+        draw();
+        target.querySelector('[data-split-form] [name="amount"]')?.focus();
+      };
+    }
+    const form = target.querySelector('[data-split-form]');
+    if (!form) return;
+    const readParts = () => [...form.querySelectorAll('.finance-split-part')].map(part => ({
+      amount: part.querySelector('input').value, category: part.querySelector('select').value,
+    }));
+    const remainder = () => Math.abs(split.row.cents)
+      - split.parts.reduce((sum, part) => sum + (parseFinanceAmount(part.amount) ?? 0), 0);
+    const showRemainder = () => {
+      const difference = remainder();
+      form.querySelector('[data-split-remainder]').textContent = difference < 0
+        ? `${money(-difference)} zu viel verteilt.` : `Noch zu verteilen: ${money(difference)}`;
+    };
+    showRemainder();
+    form.oninput = () => { split.parts = readParts(); showRemainder(); };
+    form.querySelector('[data-add-part]').onclick = () => {
+      split.parts = readParts();
+      const rest = remainder();
+      split.parts.push({ amount: rest > 0 ? amountText(rest) : '', category: '' });
+      draw();
+    };
+    for (const button of form.querySelectorAll('[data-remove-part]')) button.onclick = () => {
+      split.parts = readParts();
+      split.parts.splice(Number(button.dataset.removePart), 1);
+      draw();
+    };
+    form.querySelector('[data-cancel-split]').onclick = () => { split = undefined; draw(); };
+    const reset = form.querySelector('[data-reset-split]');
+    if (reset) reset.onclick = () => {
+      if (window.confirm('Aufteilung aufheben? Die ursprüngliche Kategorie gilt danach wieder für den gesamten Betrag.')) {
+        saveSplit(split.row);
+      }
+    };
+    form.onsubmit = event => {
+      event.preventDefault();
+      split.parts = readParts();
+      const { row } = split;
+      const parts = split.parts.map(({ amount, category }) => ({
+        cents: parseFinanceAmount(amount) * (row.cents < 0 ? -1 : 1), category,
+      }));
+      if (!validBookingSplit(row.cents, parts)) {
+        status = 'Gib Teilbeträge größer als null ein. Ihre Summe muss dem Buchungsbetrag entsprechen.';
+        draw();
+        return;
+      }
+      saveSplit(row, parts);
+    };
+  }
+
+  function saveSplit(row, parts) {
+    void perform(async () => {
+      await cloud.saveFinanceSplit(row, parts);
+      split = undefined;
+      marked.delete(row.id);
+      return parts ? 'Aufteilung gespeichert.' : 'Aufteilung aufgehoben.';
+    }, 'Die Aufteilung konnte nicht gespeichert werden. Prüfe, ob die Buchung inzwischen geändert wurde.');
   }
 
   function bindBalance() {
@@ -229,7 +386,7 @@ export function createFinanceView({ cloud, account, sandbox, html }) {
         if (addSubcategory) return openEditor({ kind: categories[addSubcategory].kind, parent: addSubcategory });
         if (editCategory) return openEditor({ ...categories[editCategory], id: editCategory });
         const branch = financeCategoryBranch(categories, deleteCategory);
-        const count = rows.filter(row => branch.includes(row.category)).length;
+        const count = rows.filter(row => bookingAllocations(row, categories).some(part => branch.includes(part.category))).length;
         const children = branch.length === 2 ? ' und 1 Unterkategorie'
           : branch.length > 2 ? ` und ${branch.length - 1} Unterkategorien` : '';
         const assignments = count === 1 ? '1 Buchungszuordnung entfällt.' : `${count} Buchungszuordnungen entfallen.`;

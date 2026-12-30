@@ -1,6 +1,6 @@
 import { readPlan } from './planner.mjs';
 import { validContractFolders } from './gig-contracts.mjs';
-import { validFinanceBalance } from './finances.mjs';
+import { validBookingSplit, validFinanceBalance } from './finances.mjs';
 
 const format = 'to-central-production';
 export const backupTimestampFields = ['createdAt', 'completedAt', 'pollCreatedAt'];
@@ -21,6 +21,8 @@ export function readProductionBackup(value) {
     if (path.startsWith('finance/') && (!data.entries || typeof data.entries !== 'object'
       || Array.isArray(data.entries) || Object.keys(data).length !== 1)) throw new Error('Invalid finance document.');
     if (path === 'finance/balance' && !validFinanceBalance(data.entries)) throw new Error('Invalid finance balance.');
+    if (/^finance\/\d/.test(path) && Object.values(data.entries).some(row =>
+      row?.parts !== undefined && !validBookingSplit(row.cents, row.parts))) throw new Error('Invalid finance split.');
     if (path.startsWith('gigs/') && ('historyVersion' in data || 'calendarSync' in data)) throw new Error('Invalid gig runtime state.');
     for (const field of backupTimestampFields) {
       if (data[field] != null && (!Number.isFinite(data[field])
