@@ -21,7 +21,7 @@ test('historical balances reverse movements after each day through the anchor', 
   assert.equal(balances.get('2027-01-03'), 100025);
   assert.equal(balances.get('2027-01-02'), 105025);
   assert.equal(balances.get('2026-12-31'), 85025);
-  assert.equal(balances.has('2027-01-04'), false);
+  assert.equal(balances.get('2027-01-04'), 105025);
 });
 
 test('CAMT V8 accepts short dates and handles quoted semicolons and line breaks', () => {

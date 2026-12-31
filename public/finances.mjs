@@ -137,14 +137,21 @@ export function balancesAtDates(anchor, rows, dates) {
   if (!anchor) return new Map();
   const movements = new Map();
   for (const row of rows) {
-    if (row.date <= anchor.date) movements.set(row.date, (movements.get(row.date) ?? 0) + row.cents);
+    movements.set(row.date, (movements.get(row.date) ?? 0) + row.cents);
   }
   const balances = new Map();
   let cents = anchor.cents;
-  for (const date of [...new Set([...movements.keys(), ...dates])].sort().reverse()) {
+  const timeline = [...new Set([...movements.keys(), ...dates])].sort();
+  for (const date of timeline.slice().reverse()) {
     if (date > anchor.date) continue;
     balances.set(date, cents);
     cents -= movements.get(date) ?? 0;
+  }
+  cents = anchor.cents;
+  for (const date of timeline) {
+    if (date <= anchor.date) continue;
+    cents += movements.get(date) ?? 0;
+    balances.set(date, cents);
   }
   return balances;
 }

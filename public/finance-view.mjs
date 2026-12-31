@@ -43,19 +43,19 @@ export function createFinanceView({ cloud, account, sandbox, html, download }) {
     </form>`;
   }
 
-  function balancePanel(balance, opening, openingDate) {
-    const now = new Date();
-    const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(part => String(part).padStart(2, '0')).join('-');
+  function balancePanel(balance, current, today) {
     return `<section class="finance-balance" aria-label="Kontostand">
-      <div><strong>Kontostand</strong><span>${balance ? `${money(balance.cents)} am ${html(dateLabel(balance.date))}` : 'Noch kein Kontostand eingetragen'}</span>
-      ${opening !== undefined ? `<small>Berechneter Stand am ${html(dateLabel(openingDate))}: ${money(opening)}</small>` : ''}</div>
-      <button type="button" data-edit-balance${busy ? ' disabled' : ''}>${balance ? 'Kontostand ändern' : 'Kontostand eingeben'}</button>
+      <div><strong>Aktueller Kontostand</strong>
+      ${balance ? `<small>Aus den importierten Buchungen bis ${html(dateLabel(today))} berechnet</small>` : '<small>Hinterlege einen Start-Kontostand.</small>'}</div>
+      <strong class="finance-balance-amount${current < 0 ? ' finance-expense' : ''}">${current === undefined ? '–' : money(current)}</strong>
+      <div class="finance-balance-reference">${balance ? `<small>Start-Kontostand am ${html(dateLabel(balance.date))}: ${money(balance.cents)}</small>` : ''}
+      <button type="button" data-edit-balance${busy ? ' disabled' : ''}>${balance ? 'Start-Kontostand ändern' : 'Start-Kontostand eingeben'}</button></div>
       ${editingBalance ? `<form data-balance-form class="finance-category-form">
         <label>Stichtag <input required type="date" name="date" max="${today}" value="${html(balance?.date ?? today)}"></label>
-        <label>Kontostand in Euro <input required inputmode="decimal" name="amount"
+        <label>Start-Kontostand in Euro <input required inputmode="decimal" name="amount"
           value="${balance ? (balance.cents / 100).toFixed(2).replace('.', ',') : ''}"></label>
-        <small>Gib den Stand am Ende dieses Tages ein. Frühere Stände werden aus den importierten Buchungen zurückgerechnet und setzen vollständige Buchungen voraus.</small>
-        <div class="actions"><button class="primary"${busy ? ' disabled' : ''}>Kontostand speichern</button>
+        <small>Gib den Kontostand am Ende des Stichtags ein. Zum Startwert kommen alle importierten Buchungen nach dem Stichtag hinzu.</small>
+        <div class="actions"><button class="primary"${busy ? ' disabled' : ''}>Start-Kontostand speichern</button>
         <button type="button" data-cancel-balance>Abbrechen</button></div></form>` : ''}</section>`;
   }
 
@@ -165,10 +165,9 @@ export function createFinanceView({ cloud, account, sandbox, html, download }) {
     if (!years.includes(activeYear)) activeYear = years[0];
     const visible = rows.filter(row => row.date.startsWith(activeYear ?? ''))
       .sort((a, b) => b.date.localeCompare(a.date) || b.valueDate.localeCompare(a.valueDate));
-    const income = visible.filter(row => row.cents >= 0).reduce((sum, row) => sum + row.cents, 0);
-    const expenses = visible.filter(row => row.cents < 0).reduce((sum, row) => sum + row.cents, 0);
-    const openingDate = activeYear ? `${Number(activeYear) - 1}-12-31` : '';
-    const balances = balancesAtDates(balance, rows, [...visible.map(row => row.date), openingDate].filter(Boolean));
+    const now = new Date();
+    const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(part => String(part).padStart(2, '0')).join('-');
+    const balances = balancesAtDates(balance, rows, [today]);
     if (categoryFilter && !Object.hasOwn(categories, categoryFilter)) categoryFilter = null;
     const filtered = filterBookings(visible, categories, search, categoryFilter);
     const selected = filtered.filter(row => !row.parts && marked.has(row.id));
@@ -186,11 +185,8 @@ export function createFinanceView({ cloud, account, sandbox, html, download }) {
       ${section === 'categories' ? categoryManager(categories, rows) : `<label class="finance-year">Jahr
         <select data-finance-year${years.length ? '' : ' disabled'}>${years.map(year =>
           `<option value="${html(year)}"${year === activeYear ? ' selected' : ''}>${html(year)}</option>`).join('')}</select></label>
-      ${balancePanel(balance, balances.get(openingDate), openingDate)}
+      ${balancePanel(balance, balances.get(today), today)}
       ${section === 'totals' ? breakdown(report, categories) : `
-      <dl class="finance-summary"><div><dt>Einnahmen</dt><dd>${money(income)}</dd></div>
-        <div><dt>Ausgaben</dt><dd>${money(expenses)}</dd></div>
-        <div><dt>Saldo der Buchungen</dt><dd>${money(income + expenses)}</dd></div></dl>
       ${bookingFilters(categories)}
       ${editor?.bookings ? categoryEditor() : ''}
       ${selected.length ? `<div class="finance-batch"><strong>${selected.length} ausgewählt</strong>
@@ -467,8 +463,8 @@ export function createFinanceView({ cloud, account, sandbox, html, download }) {
       void perform(async () => {
         await cloud.saveFinanceBalance(balance);
         editingBalance = false;
-        return 'Kontostand gespeichert.';
-      }, 'Der Kontostand konnte nicht gespeichert werden.');
+        return 'Start-Kontostand gespeichert.';
+      }, 'Der Start-Kontostand konnte nicht gespeichert werden.');
     };
     form.elements.amount.oninput = () => form.elements.amount.setCustomValidity('');
   }
