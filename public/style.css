@@ -605,7 +605,7 @@ body[data-environment="test"] {
 .finance-balance, .finance-batch { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; margin-block: .85rem; padding: .8rem; border: 1px solid var(--line); border-radius: .65rem; }
 .finance-balance { display: grid; grid-template-columns: minmax(0, 1fr) max-content; }
 .finance-balance > div, .finance-balance form { display: grid; gap: .25rem; }
-.finance-balance-amount { text-align: end; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.finance-balance-amount { padding: .3rem .55rem; border: 1px solid #000; border-radius: .4rem; text-align: end; font-size: 1.15rem; font-variant-numeric: tabular-nums; }
 .finance-balance > .finance-balance-reference { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
 .finance-balance form, .finance-batch small { flex: 1 0 100%; }
 .finance-balance form { grid-column: 1 / -1; margin: 0; }
