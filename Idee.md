@@ -177,6 +177,11 @@ Die gesamte Kontostand-Anzeige hat wie eine Buchungszeile einen schwarzen Rahmen
 - Mehrere Einnahmen- und Ausgabenkategorien lassen sich gemeinsam filtern, etwa für „Jubiläum 30 Jahre TO“. PDF und LibreOffice Calc (`.fods`) übernehmen die Auswahl, die zugehörigen Buchungen und Teilbeträge, die Kommentare und die Summen.
 - Buchungen, Kategorien, Aufteilungen, Kommentare und Start-Kontostand sind im Produktionsbackup enthalten. Die Testumgebung verwendet getrennte Beispieldaten. Der Finanzbereich steht auf Desktop und Mobil zur Verfügung.
 
+## Geplante Dokumentvorlagen
+
+- **Gastspielverträge erstellen.** Die Gigplanung soll einen Vertragsentwurf aus einer Standardvorlage erzeugen. Platzhalter für Veranstalter, Auftrittsort, Termine, Spielzeiten und vereinbarte Gage werden aus dem Gig übernommen. Der Entwurf soll vor der Ausgabe geprüft und ergänzt werden können.
+- **Rechnungen von Bandmitgliedern an die Band erstellen.** Bandmitglieder sollen eine Standardvorlage für ihre eigene Rechnung an Törn On! verwenden können. Vorhandene Angaben werden vorausgefüllt. Die ausstellende Person ergänzt und prüft die rechnungsspezifischen Angaben.
+
 ## Bandorganisation und Technik
 
 ### Rollen und Zugriffsrechte
