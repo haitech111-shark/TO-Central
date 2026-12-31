@@ -14,7 +14,8 @@ TO-Central soll für **Törn On!** der gemeinsame Einstieg für Probe, Bühne un
 | Gigplanung und Historie | Umgesetzt | Grunddaten und private Notizen pflegen, aktuelle nächste Aktion sehen, Änderungen chronologisch auf- und zuklappen. |
 | Bandumfrage | Umgesetzt | Die Band mit einem WhatsApp-Link befragen, Absagen begründen und Vertretungen bis zur Zusage erfassen. |
 | Spielumgebung | Umgesetzt | Die Band kann mit getrennten und bereinigten Testdaten üben. Desktop und Mobil kennzeichnen die Testumgebung rot. |
-| Weitere Bandorganisation | Später | Weitere Abläufe rund um Booking, Technik und Finanzen nach Bedarf ergänzen. |
+| Finanzen | Online verfügbar | Bankumsätze schrittweise importieren, kategorisieren und als Jahresauswertung für Calc oder PDF exportieren. |
+| Weitere Bandorganisation | Später | Weitere Abläufe rund um Booking und Technik nach Bedarf ergänzen. |
 
 Der Bühnenmodus ist zurückgestellt. Die Konzepte und offenen Fragen zur Bühnenansicht, Live-Playlist, Set-Regie und zum lokalen WLAN bleiben für eine spätere Wiederaufnahme dokumentiert.
 
@@ -154,6 +155,27 @@ Im Kopfbereich der geöffneten Gigplanung stehen die aktuellen Grunddaten, unabh
 Die Grunddaten sind bearbeitbar. Datenschutzrelevante Kunden- und Rechnungsdaten sowie Preise werden ausschließlich über die berechtigte Gigplanung zugänglich gemacht. Die normale Gig-Ansicht verwendet dieselben allgemeinen Angaben zum Auftritt.
 
 Aktionen am Gig wie das Anlegen einer Textnotiz, einer Sprachnotiz oder eine Statusänderung erzeugen einen Eintrag in der Historie. Die Einträge zeigen, was passiert ist und wann, sodass die letzte Aktion und noch anstehende Aufgaben auf einen Blick erkennbar sind. Die vertrauliche Historie ist über den Bereich Gigplanung zugänglich. Die normale Gig-Ansicht zeigt die für die Band vorgesehenen Informationen.
+
+## Finanzen
+
+### Buchungen und Kategorien
+
+- Bankumsätze werden im Format **Excel (CSV CAMT V8)** importiert. Überlappende Exporte ergänzen den Bestand ohne doppelte Buchungen. Bei einem Wiederholungsimport erscheint „Keine neuen Buchungen gefunden.“
+- Buchungen lassen sich nach Jahr auswählen, nach Empfänger, Verwendungszweck und Kommentar durchsuchen und nach Kategorie filtern. **Ohne Kategorie** zeigt auch aufgeteilte Buchungen mit noch unzugeordneten Teilbeträgen.
+- Einnahmen und Ausgaben haben eigene Kategorien und Unterkategorien. Die Verwaltung zeigt ihre Zuordnungen und erlaubt das Anlegen, Bearbeiten, Verschieben und Löschen. Beim Löschen bleiben die Buchungen erhalten.
+- Kategorien können einzelnen oder mehreren gleichartigen Buchungen zugewiesen und direkt bei der Zuweisung angelegt werden. Eine Bankbuchung kann mehrere kategorisierte Teilbeträge enthalten. Ihre Summe muss exakt dem Bankbetrag entsprechen. Kommentare wie „Eintrittsbändchen“ ergänzen die Angaben aus dem Bankexport.
+
+### Kontostand
+
+Der Start-Kontostand gilt am Ende des eingegebenen Stichtags. Die App berechnet den aktuellen Kontostand aus diesem Wert und den danach bis heute importierten Buchungen. Ein bereits gespeicherter Stand mit Stichtag dient als Startwert. Der berechnete Kontostand setzt vollständige Importe seit dem Stichtag voraus.
+
+Die gesamte Kontostand-Anzeige hat wie eine Buchungszeile einen schwarzen Rahmen. Der aktuelle Betrag steht fett und rechtsbündig. Negative Beträge erscheinen rot. Die Summen für Einnahmen, Ausgaben und Saldo stehen in der Jahresauswertung.
+
+### Jahresauswertung und Sicherung
+
+- Einnahmen und Ausgaben werden hierarchisch mit aufklappbaren Kategorien, Unterkategorien und Buchungen dargestellt. Unter jeder Auswertung stehen **Summe Einnahmen**, **Summe Ausgaben** und **Gesamtsumme** als Saldo der Auswahl.
+- Mehrere Einnahmen- und Ausgabenkategorien lassen sich gemeinsam filtern, etwa für „Jubiläum 30 Jahre TO“. PDF und LibreOffice Calc (`.fods`) übernehmen die Auswahl, die zugehörigen Buchungen und Teilbeträge, die Kommentare und die Summen.
+- Buchungen, Kategorien, Aufteilungen, Kommentare und Start-Kontostand sind im Produktionsbackup enthalten. Die Testumgebung verwendet getrennte Beispieldaten. Der Finanzbereich steht auf Desktop und Mobil zur Verfügung.
 
 ## Bandorganisation und Technik
 
